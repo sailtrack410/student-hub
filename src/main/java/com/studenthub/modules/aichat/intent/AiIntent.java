@@ -11,5 +11,6 @@ public enum AiIntent {
     /** 要办理某服务（携带 itemCode 参数） */
     SERVICE_ACTION,
     /** 其它，走普通闲聊 */
+    GRADES,
     FALLBACK
 }

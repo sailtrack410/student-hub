@@ -7,6 +7,7 @@ import com.studenthub.modules.rag.controller.dto.*;
 import com.studenthub.modules.rag.entity.KnowledgeBaseEntity;
 import com.studenthub.modules.rag.entity.KnowledgeDocumentEntity;
 import com.studenthub.modules.rag.service.KnowledgeBaseService;
+import com.studenthub.modules.rag.util.KnowledgeBaseIntents;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -31,6 +32,11 @@ public class AdminKnowledgeBaseController {
             throw new BusinessException(com.studenthub.common.ErrorCode.NOT_FOUND, "知识库服务未启用");
         }
         return service;
+    }
+
+    @GetMapping("/routing-intents") @Operation(summary = "知识库适用意图选项")
+    public Result<List<KnowledgeBaseIntents.Option>> routingIntents() {
+        return Result.success(KnowledgeBaseIntents.options());
     }
 
     @GetMapping @Operation(summary = "知识库列表")

@@ -21,7 +21,7 @@ public class ScheduleQueryService implements ScheduleQuery {
         List<Course> courses = courseMapper.selectByUserId(userId).stream()
                 .map(c -> new Course(c.getSemesterCode(), c.getSemesterName(), c.getDayOfWeek(),
                         c.getStartSection(), c.getEndSection(), c.getWeeks(), c.getWeekParity(),
-                        c.getCourseName(), c.getTeacher(), c.getLocation()))
+                        c.getCourseName(), c.getTeacher(), c.getLocation(), c.getTimeRange()))
                 .toList();
         List<Semester> semesters = semesterMapper.selectByUserId(userId).stream()
                 .map(s -> new Semester(s.getSemesterCode(), s.getSemesterName(), s.getFirstMonday(), s.getTotalWeeks()))

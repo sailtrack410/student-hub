@@ -12,6 +12,8 @@ import lombok.EqualsAndHashCode;
 @TableName("ai_knowledge_base")
 public class KnowledgeBaseEntity extends BaseEntity {
     @TableId(type = IdType.ASSIGN_ID) private Long id;
+    /** null 表示各校区通用，非空时只对该校区助手可见。 */
+    private Long campusId;
     private String name;
     private String description;
     private String visibility;
@@ -29,4 +31,6 @@ public class KnowledgeBaseEntity extends BaseEntity {
     private Integer ragTokenBudget;
     /** 多知识库排序，越大越优先 */
     private Integer assistantPriority;
+    /** JSON array of assistant intent codes used to route AI retrieval. */
+    private String assistantIntents;
 }

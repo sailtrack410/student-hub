@@ -15,6 +15,10 @@ import java.util.regex.Pattern;
  */
 @Component
 public class AiIntentClassifier {
+    private final java.time.Clock clock;
+    public AiIntentClassifier() { this(java.time.Clock.systemDefaultZone()); }
+    public AiIntentClassifier(java.time.Clock clock) { this.clock = clock; }
+
 
     /** 周一~周日 中文别名 → ISO 1~7 */
     private static final Map<String, Integer> DAY_WORDS = new LinkedHashMap<>();
@@ -52,8 +56,8 @@ public class AiIntentClassifier {
         DAY_WORDS.put("礼拜日", 7);
 
         SERVICE_KEYWORDS.put("AFFAIR-LEAVE", new String[]{"请假"});
+        SERVICE_KEYWORDS.put("REPAIR-PUBLIC", new String[]{"公共区域", "教室报修", "公共报修", "教室投影"});
         SERVICE_KEYWORDS.put("REPAIR-DORM", new String[]{"报修", "维修", "修理", "坏了", "漏水"});
-        SERVICE_KEYWORDS.put("REPAIR-PUBLIC", new String[]{"公共区域", "教室报修", "公共报修"});
         SERVICE_KEYWORDS.put("CERT-ENROLL", new String[]{"在读证明", "在读", "证明"});
         SERVICE_KEYWORDS.put("AFFAIR-VENUE", new String[]{"场地", "活动场地"});
         SERVICE_KEYWORDS.put("GUIDE-CONSULT", new String[]{"咨询"});
@@ -63,6 +67,10 @@ public class AiIntentClassifier {
         String text = content == null ? "" : content.trim();
         if (text.isEmpty()) {
             return AiIntentMatch.fallback();
+        }
+
+        if (containsAny(text, "成绩", "绩点", "GPA", "gpa", "已修学分", "获得学分", "挂科")) {
+            return new AiIntentMatch(AiIntent.GRADES, null, null, null, null, text);
         }
 
         // 1) 课表：问今天/周几/本周有什么课
@@ -92,11 +100,8 @@ public class AiIntentClassifier {
             return null;
         }
 
-        if (containsAny(text, "本周", "这周", "这星期", "周几", "星期几")) {
-            return AiIntentMatch.scheduleWeek();
-        }
         // 具体日期优先：今天/明天/后天/绝对日期（8月31日、8/31 …）
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
         if (contains(text, "今天")) {
             return AiIntentMatch.scheduleDate(today);
         }
@@ -113,13 +118,18 @@ public class AiIntentClassifier {
         if (absolute != null) {
             return AiIntentMatch.scheduleDate(absolute);
         }
+        int weekOffset = containsAny(text, "下下周", "下下星期", "下下礼拜") ? 2
+                : containsAny(text, "上上周", "上上星期", "上上礼拜") ? -2
+                : containsAny(text, "下周", "下星期", "下个星期", "下礼拜", "下个礼拜") ? 1
+                : containsAny(text, "上周", "上星期", "上个星期", "上礼拜", "上个礼拜") ? -1 : 0;
+        LocalDate monday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weekOffset);
         for (Map.Entry<String, Integer> entry : DAY_WORDS.entrySet()) {
             if (contains(text, entry.getKey())) {
-                return AiIntentMatch.scheduleDay(entry.getValue());
+                return AiIntentMatch.scheduleDate(monday.plusDays(entry.getValue() - 1));
             }
         }
         // 只出现"课"但没有明确日期/星期 → 默认问本周
-        return AiIntentMatch.scheduleWeek();
+        return AiIntentMatch.scheduleWeek(monday);
     }
 
     /** 解析 "8月31日/8月31号/8.31/8/31/8-31"，缺少年份时用当前年并折叠到最近学年 */
@@ -194,7 +204,7 @@ public class AiIntentClassifier {
 
     private AiIntentMatch classifyMyRequests(String text) {
         boolean progressSignal = containsAny(text, "到哪一步", "进度", "进展", "处理到", "办理到", "派单", "办结", "办完");
-        boolean requestSignal = containsAny(text, "我的申请", "我的工单", "我申请", "我提交", "申请进度", "申请状态");
+        boolean requestSignal = containsAny(text, "我的申请", "我的工单", "我申请", "我提交", "申请进度", "申请状态", "未完成的申请", "没完成的申请", "已完成的申请", "进行中的申请");
         boolean workOrderSignal = contains(text, "工单") || contains(text, "单号");
 
         if (!progressSignal && !requestSignal && !workOrderSignal) {
@@ -206,17 +216,17 @@ public class AiIntentClassifier {
         }
 
         String statusFilter = null;
-        if (containsAny(text, "已完成", "办结", "办完", "完成", "完成情况", "结束")) {
-            statusFilter = "COMPLETED";
-        } else if (containsAny(text, "进行中", "处理中", "待处理", "待受理", "待派单", "没完成", "未完成")) {
+        if (containsAny(text, "进行中", "处理中", "待处理", "待受理", "待派单", "没完成", "没有完成", "未完成", "尚未完成", "未办结", "没办结", "未办完", "没办完", "未结束", "没结束")) {
             statusFilter = "IN_PROGRESS";
+        } else if (containsAny(text, "已完成", "办结", "办完", "完成", "完成情况", "结束")) {
+            statusFilter = "COMPLETED";
         }
         return AiIntentMatch.myRequests(statusFilter);
     }
 
     private AiIntentMatch classifyServiceAction(String text) {
         boolean actionVerb = containsAny(text, "我要", "我想", "需要", "办理", "申请", "提交", "怎么", "如何",
-                "去哪", "哪里办", "在哪", "流程");
+                "去哪", "哪里办", "在哪", "流程", "流转");
         if (!actionVerb) {
             return null;
         }
