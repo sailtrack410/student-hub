@@ -48,6 +48,9 @@ public interface OfficialFeedService {
     /** 失败重试：重新抓取原文并重建图文块，失败时保留 FAILED 状态与错误信息（不伪造成功） */
     AdminOfficialFeedPreviewResponse retryArticle(Long articleId);
 
+    /** 重新抓取旧记录；已发布文章原位更新帖子，失败保留原帖与发布状态。 */
+    AdminOfficialFeedPreviewResponse refreshArticle(Long articleId);
+
     /** 定时任务扫描：把到点的 SCHEDULED 文章发布，返回本轮发布数 */
     int publishDueScheduledArticles();
 }

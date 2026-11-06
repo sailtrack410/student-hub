@@ -56,7 +56,7 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
 
     private static final int MAX_TITLE_LENGTH = 80;
     private static final int MAX_CONTENT_LENGTH = 2_000;
-    private static final int MAX_BLOCK_TEXT_LENGTH = 10_000;
+    private static final int MAX_BLOCK_TEXT_LENGTH = 100_000;
     private static final Set<String> SUPPORTED_IMAGE_TYPES = Set.of("image/jpeg", "image/png", "image/webp");
 
     private final OfficialFeedSourceMapper sourceMapper;
@@ -191,10 +191,10 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
     private OfficialFeedSyncResult doSync(OfficialFeedSourceEntity source) {
         LocalDateTime startedAt = LocalDateTime.now();
         List<String> urls = siteClient.discover(source.getListUrl(), source.getMaxPages() == null ? 1 : source.getMaxPages());
-        Map<String, OfficialFeedArticleEntity> existing = articleMapper.selectList(
+        List<OfficialFeedArticleEntity> known = urls.isEmpty() ? List.of() : articleMapper.selectList(
                         new LambdaQueryWrapper<OfficialFeedArticleEntity>()
-                                .eq(OfficialFeedArticleEntity::getSourceId, source.getId()))
-                .stream().collect(Collectors.toMap(OfficialFeedArticleEntity::getSourceUrl, Function.identity(),
+                                .in(OfficialFeedArticleEntity::getSourceUrl, urls));
+        Map<String, OfficialFeedArticleEntity> existing = known.stream().collect(Collectors.toMap(OfficialFeedArticleEntity::getSourceUrl, Function.identity(),
                         (a, b) -> a));
         int published = 0;
         int skipped = 0;
@@ -218,7 +218,7 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
                 if (article == null || article.blocks().isEmpty()) {
                     failed++;
                     saveArticle(record, source, url, url, null, null, null, 0,
-                            OfficialFeedArticleEntity.STATUS_FAILED, "正文为空或无法解析");
+                            OfficialFeedArticleEntity.STATUS_FAILED, "正文为空或无法解析", null);
                     items.add(new OfficialFeedSyncResult.Item(url, url, null, null, "FAILED", "正文为空或无法解析"));
                     continue;
                 }
@@ -227,7 +227,7 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
                         && article.publishedAt().isBefore(startedAt.minusDays(maxAgeDays))) {
                     skipped++;
                     saveArticle(record, source, url, article.title(), article.publishedAt(), contentHash, null, 0,
-                            OfficialFeedArticleEntity.STATUS_SKIPPED, "超过 " + maxAgeDays + " 天，未发布");
+                            OfficialFeedArticleEntity.STATUS_SKIPPED, "超过 " + maxAgeDays + " 天，未发布", null);
                     items.add(new OfficialFeedSyncResult.Item(article.title(), url, null, null, "SKIPPED",
                             "超过 " + maxAgeDays + " 天"));
                     continue;
@@ -239,7 +239,7 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
                 if (duplicate != null && duplicate.getPostId() != null) {
                     skipped++;
                     saveArticle(record, source, url, article.title(), article.publishedAt(), contentHash, null, 0,
-                            OfficialFeedArticleEntity.STATUS_SKIPPED, "内容重复，已有帖子 " + duplicate.getPostId());
+                            OfficialFeedArticleEntity.STATUS_SKIPPED, "内容重复，已有帖子 " + duplicate.getPostId(), null);
                     items.add(new OfficialFeedSyncResult.Item(article.title(), url, duplicate.getPostId(),
                             duplicate.getPostType(), "SKIPPED", "内容重复"));
                     continue;
@@ -249,14 +249,14 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
                 CommunityPostEntity post = publish(source, article, prepared);
                 published++;
                 saveArticle(record, source, url, article.title(), article.publishedAt(), contentHash, post.getId(),
-                        prepared.imageIds.size(), OfficialFeedArticleEntity.STATUS_PUBLISHED, null);
+                        prepared.imageIds.size(), OfficialFeedArticleEntity.STATUS_PUBLISHED, null, prepared);
                 items.add(new OfficialFeedSyncResult.Item(article.title(), url, post.getId(), post.getPostType(),
                         "PUBLISHED", null));
             } catch (Exception exception) {
                 failed++;
                 log.warn("官方通知处理失败, sourceId={}, url={}, reason={}", source.getId(), url, exception.getMessage());
                 saveArticle(record, source, url, url, null, null, null, 0,
-                        OfficialFeedArticleEntity.STATUS_FAILED, truncate(exception.getMessage(), 500));
+                        OfficialFeedArticleEntity.STATUS_FAILED, truncate(exception.getMessage(), 500), null);
                 items.add(new OfficialFeedSyncResult.Item(url, url, null, null, "FAILED",
                         truncate(exception.getMessage(), 200)));
             }
@@ -282,27 +282,24 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
         int textLength = 0;
         for (OfficialSiteClient.OfficialBlock block : article.blocks()) {
             if (block.isText()) {
-                if (textLength >= MAX_BLOCK_TEXT_LENGTH - 200 || plain.length() >= MAX_CONTENT_LENGTH) {
-                    continue;
-                }
                 String text = block.text();
-                int remain = MAX_BLOCK_TEXT_LENGTH - 200 - textLength;
-                if (text.length() > remain) {
-                    text = text.substring(0, remain);
-                }
                 textLength += text.length();
+                if (textLength > MAX_BLOCK_TEXT_LENGTH) {
+                    throw new BusinessException(ErrorCode.INVALID_PARAMETER, "正文超过 100000 字，请拆分导入");
+                }
                 Map<String, Object> value = new LinkedHashMap<>();
-                value.put("type", "TEXT");
+                value.put("type", block.type());
                 value.put("text", text);
                 value.put("fileId", null);
                 blocks.add(value);
-                if (plain.length() < MAX_CONTENT_LENGTH) {
-                    if (!plain.isEmpty()) {
-                        plain.append("\n\n");
-                    }
-                    int room = MAX_CONTENT_LENGTH - plain.length();
-                    plain.append(text.length() <= room ? text : text.substring(0, Math.max(0, room)));
-                }
+                if (!plain.isEmpty()) plain.append("\n\n");
+                plain.append(text);
+            } else if ("ATTACHMENT".equals(block.type())) {
+                Map<String, Object> value = new LinkedHashMap<>();
+                value.put("type", "ATTACHMENT");
+                value.put("text", block.text());
+                value.put("url", block.url());
+                blocks.add(value);
             } else if (block.isImage() && imageIds.size() < 9) {
                 try {
                     OfficialSiteClient.DownloadedImage image = siteClient.fetchImage(block.imageUrl());
@@ -322,10 +319,10 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
                 }
             }
         }
-        String footer = "本文由学校官网通知自动同步，原文：" + sourceUrl;
-        if (textLength + footer.length() < MAX_BLOCK_TEXT_LENGTH) {
+        String footer = "来源：" + source.getSourceName() + " · [查看学校原文](" + sourceUrl + ")";
+        {
             Map<String, Object> value = new LinkedHashMap<>();
-            value.put("type", "TEXT");
+            value.put("type", "MARKDOWN");
             value.put("text", footer);
             value.put("fileId", null);
             blocks.add(value);
@@ -335,7 +332,6 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
 
     private CommunityPostEntity publish(OfficialFeedSourceEntity source, OfficialSiteClient.OfficialArticle article,
                                         PreparedArticle prepared) throws Exception {
-        boolean articleType = !prepared.imageIds.isEmpty();
         CommunityPostEntity post = new CommunityPostEntity();
         post.setCampusId(source.getCampusId());
         post.setSectionId(source.getSectionId());
@@ -343,8 +339,8 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
         post.setTitle(truncate(article.title(), MAX_TITLE_LENGTH));
         post.setContent(truncate(prepared.plainText.isBlank() ? article.title() : prepared.plainText,
                 MAX_CONTENT_LENGTH));
-        post.setPostType(articleType ? "ARTICLE" : "DYNAMIC");
-        post.setContentBlocks(articleType ? objectMapper.writeValueAsString(prepared.blocks) : null);
+        post.setPostType("ARTICLE");
+        post.setContentBlocks(objectMapper.writeValueAsString(prepared.blocks));
         post.setImageFileIds(JsonIds.write(prepared.imageIds));
         post.setTopics(null);
         post.setCommentCount(0);
@@ -357,7 +353,7 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
 
     private void saveArticle(OfficialFeedArticleEntity existing, OfficialFeedSourceEntity source, String url,
                              String title, LocalDateTime publishedAt, String contentHash, Long postId,
-                             int imageCount, String status, String errorMessage) {
+                             int imageCount, String status, String errorMessage, PreparedArticle prepared) {
         OfficialFeedArticleEntity entity = existing == null ? new OfficialFeedArticleEntity() : existing;
         entity.setSourceId(source.getId());
         entity.setSourceUrl(url);
@@ -365,11 +361,16 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
         entity.setPublishedAt(publishedAt);
         entity.setContentHash(contentHash == null ? sha256(url) : contentHash);
         entity.setPostId(postId);
-        entity.setPostType(postId == null ? null : (imageCount > 0 ? "ARTICLE" : "DYNAMIC"));
+        entity.setPostType(postId == null ? null : "ARTICLE");
         entity.setImageCount(imageCount);
         entity.setStatus(status);
         entity.setErrorMessage(truncate(errorMessage, 500));
         entity.setFetchedAt(LocalDateTime.now());
+        if (prepared != null) {
+            entity.setContentBlocks(writeJson(prepared.blocks()));
+            entity.setPlainText(prepared.plainText());
+            entity.setImportMode(OfficialFeedArticleEntity.MODE_CRAWL);
+        }
         if (existing == null) {
             articleMapper.insert(entity);
         } else {
@@ -462,7 +463,7 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
         entity.setErrorMessage(null);
         entity.setFetchedAt(LocalDateTime.now());
         entity.setContentBlocks(writeJson(prepared.blocks()));
-        entity.setPlainText(truncate(prepared.plainText(), MAX_CONTENT_LENGTH * 4));
+        entity.setPlainText(prepared.plainText());
         entity.setCoverUrl(null);
         entity.setImportMode(OfficialFeedArticleEntity.MODE_MANUAL_URL);
         entity.setCopyrightConfirmed(Boolean.TRUE.equals(request.copyrightConfirmed()));
@@ -499,7 +500,7 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "已发布文章不可编辑，请先下架处理");
         }
         List<Map<String, Object>> blocks = parseStoredBlocks(entity);
-        if (StringUtils.hasText(request.plainText())) {
+        if (StringUtils.hasText(request.plainText()) && !request.plainText().equals(entity.getPlainText())) {
             List<Map<String, Object>> rebuilt = new ArrayList<>();
             Map<String, Object> textBlock = new LinkedHashMap<>();
             textBlock.put("type", "TEXT");
@@ -507,12 +508,12 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
             textBlock.put("fileId", null);
             rebuilt.add(textBlock);
             for (Map<String, Object> block : blocks) {
-                if ("IMAGE".equals(String.valueOf(block.get("type")).toUpperCase())) {
+                if (Set.of("IMAGE", "ATTACHMENT").contains(String.valueOf(block.get("type")).toUpperCase())) {
                     rebuilt.add(block);
                 }
             }
             blocks = rebuilt;
-            entity.setPlainText(truncate(request.plainText().trim(), MAX_CONTENT_LENGTH * 4));
+            entity.setPlainText(request.plainText().trim());
         }
         entity.setTitle(truncate(request.title().trim(), 255));
         entity.setContentBlocks(writeJson(blocks));
@@ -585,7 +586,7 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
             entity.setTitle(truncate(article.title(), 255));
             entity.setPublishedAt(article.publishedAt());
             entity.setContentBlocks(writeJson(prepared.blocks()));
-            entity.setPlainText(truncate(prepared.plainText(), MAX_CONTENT_LENGTH * 4));
+            entity.setPlainText(prepared.plainText());
             entity.setImageCount(prepared.imageIds().size());
             entity.setContentHash(sha256(article.title() + "\n" + prepared.plainText()));
             entity.setStatus(OfficialFeedArticleEntity.STATUS_DRAFT);
@@ -599,6 +600,49 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
         entity.setRetryCount(retryCount);
         entity.setFetchedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
+        articleMapper.updateById(entity);
+        return toPreview(entity, source);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AdminOfficialFeedPreviewResponse refreshArticle(Long articleId) {
+        OfficialFeedArticleEntity entity = requireArticle(articleId);
+        if (!OfficialFeedArticleEntity.STATUS_PUBLISHED.equals(entity.getStatus())) {
+            return retryArticle(articleId);
+        }
+        OfficialFeedSourceEntity source = requireSource(entity.getSourceId());
+        OfficialSiteClient.OfficialArticle article;
+        PreparedArticle prepared;
+        try {
+            article = siteClient.fetchArticle(entity.getSourceUrl());
+            if (article == null || article.blocks().isEmpty()) {
+                throw new BusinessException(ErrorCode.INVALID_PARAMETER, "正文为空或无法解析");
+            }
+            prepared = prepare(source, article, entity.getSourceUrl());
+        } catch (Exception exception) {
+            entity.setErrorMessage(truncate("重新抓取失败，已保留原帖：" + exception.getMessage(), 500));
+            articleMapper.updateById(entity);
+            return toPreview(entity, source);
+        }
+        CommunityPostEntity post = entity.getPostId() == null ? null : postMapper.selectById(entity.getPostId());
+        if (post == null || !source.getCampusId().equals(post.getCampusId())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "关联帖子不存在或不属于当前校区");
+        }
+        post.setTitle(truncate(article.title(), MAX_TITLE_LENGTH));
+        post.setContent(truncate(prepared.plainText().isBlank() ? article.title() : prepared.plainText(), MAX_CONTENT_LENGTH));
+        post.setPostType("ARTICLE");
+        post.setContentBlocks(writeJson(prepared.blocks()));
+        post.setImageFileIds(JsonIds.write(prepared.imageIds()));
+        postMapper.updateById(post);
+        entity.setTitle(truncate(article.title(), 255));
+        entity.setContentBlocks(writeJson(prepared.blocks()));
+        entity.setPlainText(prepared.plainText());
+        entity.setImageCount(prepared.imageIds().size());
+        entity.setPostType("ARTICLE");
+        entity.setContentHash(sha256(article.title() + "\n" + prepared.plainText()));
+        entity.setErrorMessage(null);
+        entity.setFetchedAt(LocalDateTime.now());
         articleMapper.updateById(entity);
         return toPreview(entity, source);
     }
@@ -678,15 +722,14 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "正文为空，请先编辑或重试抓取");
         }
         OfficialFeedSourceEntity source = requireSource(entity.getSourceId());
-        boolean articleType = !imageIds.isEmpty();
         CommunityPostEntity post = new CommunityPostEntity();
         post.setCampusId(source.getCampusId());
         post.setSectionId(source.getSectionId());
         post.setAuthorId(source.getAuthorId());
         post.setTitle(truncate(entity.getTitle(), MAX_TITLE_LENGTH));
         post.setContent(truncate(StringUtils.hasText(text) ? text : entity.getTitle(), MAX_CONTENT_LENGTH));
-        post.setPostType(articleType ? "ARTICLE" : "DYNAMIC");
-        post.setContentBlocks(articleType ? entity.getContentBlocks() : null);
+        post.setPostType("ARTICLE");
+        post.setContentBlocks(entity.getContentBlocks());
         post.setImageFileIds(JsonIds.write(imageIds));
         post.setTopics(null);
         post.setCommentCount(0);
@@ -743,9 +786,12 @@ public class OfficialFeedServiceImpl implements OfficialFeedService {
                 Integer position = index.get(number.longValue());
                 String url = position == null || position >= urls.size() ? null : urls.get(position);
                 previewBlocks.add(new CommunityContentBlockResponse("IMAGE", null, number.longValue(), url, url));
-            } else if ("TEXT".equals(type)) {
-                previewBlocks.add(new CommunityContentBlockResponse("TEXT",
+            } else if ("TEXT".equals(type) || "MARKDOWN".equals(type)) {
+                previewBlocks.add(new CommunityContentBlockResponse(type,
                         block.get("text") == null ? null : String.valueOf(block.get("text")), null, null, null));
+            } else if ("ATTACHMENT".equals(type)) {
+                previewBlocks.add(new CommunityContentBlockResponse("ATTACHMENT",
+                        String.valueOf(block.get("text")), null, String.valueOf(block.get("url")), null));
             }
         }
         String cover = StringUtils.hasText(entity.getCoverUrl()) ? entity.getCoverUrl()
