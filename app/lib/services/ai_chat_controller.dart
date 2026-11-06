@@ -12,6 +12,7 @@ import 'ai_chat_gateway.dart';
 /// 消息条目模型
 class AiChatMessage {
   final String id;
+  final String? serverMessageId;
   final bool isUser;
   final String text;
   final String time;
@@ -24,6 +25,7 @@ class AiChatMessage {
 
   const AiChatMessage({
     required this.id,
+    this.serverMessageId,
     required this.isUser,
     required this.text,
     required this.time,
@@ -45,6 +47,7 @@ class AiChatMessage {
   }) {
     return AiChatMessage(
       id: id,
+      serverMessageId: serverMessageId,
       isUser: isUser,
       text: text ?? this.text,
       time: time,
@@ -86,12 +89,13 @@ enum AiActionKind {
 }
 
 class AiChatAction {
-  const AiChatAction(this.kind, this.label, {this.targetId});
+  const AiChatAction(this.kind, this.label, {this.targetId, this.sourceIndex});
+  final int? sourceIndex;
   final AiActionKind kind;
   final String label;
   final String? targetId;
 
-  factory AiChatAction.fromJson(Map data) {
+  factory AiChatAction.fromJson(Map data, {int? sourceIndex}) {
     final kind = switch (data['type']?.toString().toUpperCase()) {
       'SCHEDULE' => AiActionKind.schedule,
       'GRADE' || 'GRADES' => AiActionKind.grades,
@@ -105,6 +109,7 @@ class AiChatAction {
     return AiChatAction(
       kind,
       data['label']?.toString() ?? '',
+      sourceIndex: sourceIndex,
       targetId:
           data['itemId']?.toString() ??
           url?.queryParameters['requestId'] ??
@@ -270,7 +275,8 @@ class AiChatController extends ChangeNotifier {
       final content = remote?['content']?.toString() ?? '';
       final actions = (remote?['actions'] as List? ?? const [])
           .whereType<Map>()
-          .map(AiChatAction.fromJson)
+          .indexed
+          .map((pair) => AiChatAction.fromJson(pair.$2, sourceIndex: pair.$1))
           .where(
             (a) => a.label.isNotEmpty && a.kind != AiActionKind.unsupported,
           )
@@ -281,12 +287,14 @@ class AiChatController extends ChangeNotifier {
           degraded || errorCode == 'AI_409_03' || errorCode == 'AI_409_04';
       final response = AiChatMessage(
         id: responseId,
+        serverMessageId: completed ? (remote?['messageId']?.toString()) : null,
         isUser: false,
         text: (completed || degraded) && content.isNotEmpty
             ? content
             : gotDelta
             ? partial
-            : (errorCode != null ? errorMessage : null) ?? '暂未取得 AI 回复，请检查网络后重试。课程和成绩请通过下方入口查询。',
+            : (errorCode != null ? errorMessage : null) ??
+                  '暂未取得 AI 回复，请检查网络后重试。课程和成绩请通过下方入口查询。',
         time: _nowTime(),
         statusText: degraded
             ? 'AI 服务暂时不可用，可作为新问题发送'
