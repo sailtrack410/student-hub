@@ -14,6 +14,7 @@ import com.studenthub.modules.aichat.entity.AiDefaultModelEntity;
 import com.studenthub.modules.aichat.entity.AiModelEntity;
 import com.studenthub.modules.aichat.entity.AiProviderEntity;
 import com.studenthub.modules.aichat.enums.AiModelType;
+import com.studenthub.modules.aichat.enums.AiModelCapabilities;
 import com.studenthub.modules.aichat.mapper.AiConfigMapper;
 import com.studenthub.modules.aichat.mapper.AiDefaultModelMapper;
 import com.studenthub.modules.aichat.mapper.AiModelMapper;
@@ -131,7 +132,7 @@ public class AiConfigServiceImpl implements AiConfigService {
             return null;
         }
         AiModelEntity model = aiModelMapper.selectById(def.getModelId());
-        if (model == null || !Boolean.TRUE.equals(model.getEnabled())) {
+        if (model == null || !Boolean.TRUE.equals(model.getEnabled()) || !AiModelCapabilities.supports(model, typeCode)) {
             return null;
         }
         AiProviderEntity provider = aiProviderMapper.selectById(model.getProviderId());
