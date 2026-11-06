@@ -7,8 +7,8 @@ import '../../models/message_models.dart';
 import 'package:flutter/material.dart';
 
 import '../../api/ad_slot_api.dart';
+import '../../api/api_client.dart';
 import '../../api/auth_service.dart';
-import '../../api/community_api.dart';
 import '../../api/feature_flags.dart';
 import '../../models/community_models.dart';
 import '../../models/home_dashboard_model.dart';
@@ -35,7 +35,12 @@ import 'widgets/home_service_hub.dart';
 import 'widgets/home_section_status.dart';
 import '../community/post_detail_page.dart';
 import '../login/login_page.dart';
+import '../pdm/pdm_connection_page.dart';
+import '../pdm/pdm_growth_page.dart';
+import '../pdm/pdm_notification_list_page.dart';
 import '../profile/jw_auth_page.dart';
+import '../../api/pdm_api.dart';
+import '../../models/pdm_models.dart';
 import '../schedule/schedule_page.dart';
 import '../service/my_requests_page.dart';
 import '../service/service_hall_page.dart';
@@ -102,6 +107,14 @@ class _HomePageState extends State<HomePage>
   final Set<String> _reportedAdImpressions = <String>{};
   final ValueNotifier<String?> _communitySearchKeyword =
       ValueNotifier<String?>(null);
+
+  /// PDM 首页摘要状态（未连接时为 null，不挤占首屏高度）
+  PdmOverview? _pdmOverview;
+  String? _pdmErrorCode;
+
+  int get _totalUnreadCount =>
+      (_dashboardData?.unreadMessageCount ?? 0) +
+      (_pdmOverview?.notifications.unreadCount ?? 0);
   StreamSubscription<void>? _unreadSubscription;
   StreamSubscription<bool>? _statusSubscription;
   Timer? _unreadTimer;
@@ -298,7 +311,11 @@ class _HomePageState extends State<HomePage>
   void _refreshUnread() {
     _unreadTimer?.cancel();
     _unreadTimer = Timer(const Duration(milliseconds: 120), () {
-      if (mounted) unawaited(_home.reloadDashboard());
+      if (!mounted) return;
+      unawaited(_home.reloadDashboard());
+      if (widget.dashboardGateway == null) {
+        unawaited(_loadPdmOverview(sync: false));
+      }
     });
   }
 
@@ -393,9 +410,35 @@ class _HomePageState extends State<HomePage>
     });
   }
 
-  Future<void> _fetchHomeData() async {
+  Future<void> _fetchHomeData({bool userPullRefresh = false}) async {
     unawaited(_loadBannerAd());
+    if (widget.dashboardGateway == null) {
+      unawaited(_loadPdmOverview(sync: userPullRefresh));
+    }
     await _home.refresh();
+  }
+
+  Future<void> _loadPdmOverview({bool sync = false}) async {
+    try {
+      final env = sync
+          ? await PdmApi.sync()
+          : await PdmApi.overview(refresh: false);
+      if (!mounted) return;
+      setState(() {
+        _pdmOverview = env.content;
+        _pdmErrorCode = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        if (e.code == 'PDM_409_01') {
+          _pdmOverview = null;
+          _pdmErrorCode = null;
+        } else {
+          _pdmErrorCode = e.code;
+        }
+      });
+    } catch (_) {}
   }
 
   /// 主 Tab（0 首页 / 1 社区 / 2 绵宝AI / 3 消息 / 4 我的）
@@ -731,7 +774,7 @@ class _HomePageState extends State<HomePage>
     return RefreshIndicator(
       color: AppColors.brand,
       backgroundColor: Colors.white,
-      onRefresh: _fetchHomeData,
+      onRefresh: () => _fetchHomeData(userPullRefresh: true),
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
@@ -743,7 +786,7 @@ class _HomePageState extends State<HomePage>
             HomeCampusHeader(
               greeting: greeting,
               date: academic?.isNotEmpty == true ? academic! : '发现校园里的每一种可能',
-              unreadCount: _dashboardData?.unreadMessageCount ?? 0,
+              unreadCount: _totalUnreadCount,
               onSearch: () => _handleServiceTap('全局搜索'),
               onNotifications: () => _handleServiceTap('消息通知'),
               onAi: () => _switchTab(2),
@@ -780,6 +823,12 @@ class _HomePageState extends State<HomePage>
             if (_dashboardData?.inProgressRequest != null) ...[
               const SizedBox(height: 6),
               _buildPendingActionCard(),
+            ],
+            if (_pdmOverview != null ||
+                _pdmErrorCode == 'PDM_401_01' ||
+                _pdmErrorCode == 'PDM_502_01') ...[
+              const SizedBox(height: 6),
+              _buildPdmSummaryCard(),
             ],
             const SizedBox(height: 3),
             _buildSectionHeader(
@@ -1325,6 +1374,262 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  /// 首页 PDM 成长与待办摘要紧凑卡片
+  Widget _buildPdmSummaryCard() {
+    if (_pdmErrorCode == 'PDM_401_01') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.homeHorizontal,
+        ),
+        child: Material(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            key: const ValueKey('home-pdm-reauth-card'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const PdmConnectionPage()),
+              );
+              if (mounted) unawaited(_loadPdmOverview());
+            },
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 20,
+                    color: Color(0xFFD97706),
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'PDM 成长授权已失效，点击重新导入链接',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFB45309),
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: Color(0xFFD97706),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (_pdmErrorCode == 'PDM_502_01' && _pdmOverview == null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.homeHorizontal,
+        ),
+        child: Material(
+          color: const Color(0xFFFEF2F2),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            key: const ValueKey('home-pdm-unavailable-card'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _loadPdmOverview(sync: true),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.cloud_off_rounded,
+                    size: 18,
+                    color: Color(0xFFDC2626),
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'PDM 成长服务暂时不可用，点击重试',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFB91C1C),
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.refresh_rounded,
+                    size: 18,
+                    color: Color(0xFFDC2626),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final overview = _pdmOverview;
+    if (overview == null) return const SizedBox.shrink();
+    final pendingCount = overview.todos.pendingCount;
+    final unreadCount = overview.notifications.unreadCount;
+    final firstTodo = overview.todos.items
+        .where((e) => !e.isCompleted)
+        .firstOrNull;
+    final mentorName = overview.mentor?.name;
+    final summaryLine = <String>[
+      overview.creditSummaryText,
+      if (overview.isMentorBound && mentorName != null && mentorName.isNotEmpty)
+        '导师：$mentorName'
+      else if (overview.isMentorUnavailable)
+        '导师暂不可用',
+    ].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.homeHorizontal,
+      ),
+      child: Container(
+        key: const ValueKey('home-pdm-summary-card'),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.feedDivider),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              onTap: () => Navigator.of(context)
+                  .push(
+                    MaterialPageRoute(
+                      builder: (_) => PdmGrowthPage(initialOverview: overview),
+                    ),
+                  )
+                  .then((_) => _loadPdmOverview()),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.insights_rounded,
+                    size: 18,
+                    color: Color(0xFF059669),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'PDM 成长',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      summaryLine,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: AppColors.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+            if (pendingCount > 0 || unreadCount > 0) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  if (pendingCount > 0)
+                    Expanded(
+                      child: InkWell(
+                        key: const ValueKey('home-pdm-open-todos'),
+                        onTap: () => Navigator.of(context)
+                            .push(
+                              MaterialPageRoute(
+                                builder: (_) => MyRequestsPage(
+                                  initialShowPdmTodos: true,
+                                  initialPdmTasks: overview.todos,
+                                ),
+                              ),
+                            )
+                            .then((_) => _loadPdmOverview()),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            firstTodo != null
+                                ? '待办($pendingCount)：${firstTodo.title}'
+                                : '成长待办 $pendingCount 项 ›',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (pendingCount > 0 && unreadCount > 0)
+                    const SizedBox(width: 8),
+                  if (unreadCount > 0)
+                    InkWell(
+                      key: const ValueKey('home-pdm-open-notices'),
+                      onTap: () => Navigator.of(context)
+                          .push(
+                            MaterialPageRoute(
+                              builder: (_) => const PdmNotificationListPage(),
+                            ),
+                          )
+                          .then((_) => _loadPdmOverview()),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '成长通知 $unreadCount 未读 ›',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.brand,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   /// 全局搜索弹层
   void _showSearchModal() {
     final controller = TextEditingController();
@@ -1361,7 +1666,7 @@ class _HomePageState extends State<HomePage>
                               .contains(lower))));
 
           final allAnnouncements = <HomeAnnouncementModel>[
-            if (_announcement != null) _announcement!,
+            ?_announcement,
             for (final item
                 in _home.announcements.data ?? const <HomeAnnouncementModel>[])
               if (_announcement?.id != item.id) item,
@@ -1825,7 +2130,7 @@ class _HomePageState extends State<HomePage>
   Widget _buildBottomTabBar() => AppBottomNavigation(
     currentIndex: _currentTabIndex,
     onDestinationSelected: _switchTab,
-    unreadCount: _dashboardData?.unreadMessageCount ?? 0,
+    unreadCount: _totalUnreadCount,
   );
 }
 

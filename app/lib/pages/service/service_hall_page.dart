@@ -15,6 +15,9 @@ import '../../widgets/community_ad_card.dart';
 import '../../widgets/skeleton_shimmer.dart';
 import '../../widgets/app_status_panel.dart';
 import '../homework/homework_page.dart';
+import '../pdm/pdm_growth_page.dart';
+import '../schedule/empty_classroom_page.dart';
+import '../schedule/exam_schedule_page.dart';
 import '../schedule/schedule_page.dart';
 import 'my_requests_page.dart';
 import 'repair_apply_page.dart';
@@ -199,8 +202,27 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
     });
   }
 
-  List<ServiceItemData> get _allItems =>
-      _categories.expand((c) => c.items).toList();
+  static const List<ServiceItemData> _jwServiceItems = [
+    ServiceItemData(
+      itemId: 'JW-EXAM-SCHEDULE',
+      itemCode: 'JW-EXAM-SCHEDULE',
+      categoryCode: 'JW',
+      name: '考试安排',
+      summary: '查询已发布学期的考试轮次、时间、考场地点与座位号',
+    ),
+    ServiceItemData(
+      itemId: 'JW-EMPTY-CLASSROOM',
+      itemCode: 'JW-EMPTY-CLASSROOM',
+      categoryCode: 'JW',
+      name: '空教室查询',
+      summary: '按校区、楼栋、教学周、星期与小节查询无排课教室',
+    ),
+  ];
+
+  List<ServiceItemData> get _allItems => [
+    ..._jwServiceItems,
+    ..._categories.expand((c) => c.items),
+  ];
 
   List<ServiceItemData> get _searchResults {
     final keyword = _keyword.trim();
@@ -231,6 +253,10 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
   }
 
   String _badgeText(ServiceItemData item) {
+    if (item.itemCode == 'JW-EXAM-SCHEDULE' ||
+        item.itemCode == 'JW-EMPTY-CLASSROOM') {
+      return '教务查询';
+    }
     if (item.isSchedule) return '查看';
     if (item.isRepair) return '${item.slaHours ?? 24}h办结';
     if (item.isLeave) return '线上审批';
@@ -239,6 +265,10 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
   }
 
   Color _badgeColor(ServiceItemData item) {
+    if (item.itemCode == 'JW-EXAM-SCHEDULE' ||
+        item.itemCode == 'JW-EMPTY-CLASSROOM') {
+      return AppColors.brand;
+    }
     if (item.isRepair) return const Color(0xFF2563EB);
     switch (item.itemCode) {
       case 'AFFAIR-LEAVE':
@@ -260,6 +290,18 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
   }
 
   void _openItem(ServiceItemData item) {
+    if (item.itemCode == 'JW-EXAM-SCHEDULE') {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const ExamSchedulePage()));
+      return;
+    }
+    if (item.itemCode == 'JW-EMPTY-CLASSROOM') {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const EmptyClassroomPage()));
+      return;
+    }
     if (item.isRepair) {
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -285,6 +327,93 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
   void _openHomeworkCenter() {
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const HomeworkPage()));
+  }
+
+  Widget _buildPdmServiceEntry() {
+    return Container(
+      key: const ValueKey('service-hall-pdm-entry'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFF1F5F9)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            constraints: const BoxConstraints(minHeight: 46),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.insights_rounded,
+              size: 20,
+              color: Color(0xFF059669),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: GestureDetector(
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const PdmGrowthPage())),
+              behavior: HitTestBehavior.opaque,
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'PDM 成长与我的待办',
+                    style: TextStyle(
+                      fontFamily: 'Noto Sans SC',
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  SizedBox(height: 3),
+                  Text(
+                    '查看学期目标、周期总结待办、导师评价与成长成果',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Noto Sans SC',
+                      fontSize: 12,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton(
+            key: const ValueKey('service-hall-open-pdm-todos'),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      const MyRequestsPage(initialShowPdmTodos: true),
+                ),
+              );
+            },
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              minimumSize: const Size(44, 32),
+            ),
+            child: const Text(
+              '我的待办 ›',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.brand,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildHomeworkEntry() {
@@ -550,7 +679,10 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
             _padded(_buildHomeworkEntry()),
             const SizedBox(height: 12),
           ],
+          _padded(_buildPdmServiceEntry()),
+          const SizedBox(height: 12),
           ..._categories.map((c) => _padded(_buildCategoryCard(c))),
+          _padded(_buildJwServiceCategoryCard()),
           const SizedBox(height: 8),
           const Center(
             child: Text(
@@ -687,6 +819,52 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildJwServiceCategoryCard() {
+    return Container(
+      key: const ValueKey('service-hall-jw-category'),
+      margin: const EdgeInsets.only(bottom: AppSpacing.cardGap),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.feedDivider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.cardPadding,
+              AppSpacing.cardGroupGap,
+              AppSpacing.cardPadding,
+              2,
+            ),
+            child: Text(
+              '教务服务',
+              style: TextStyle(
+                fontFamily: AppTypography.fontFamily,
+                fontSize: AppTypography.groupTitleSize,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+          for (int i = 0; i < _jwServiceItems.length; i++) ...[
+            if (i > 0)
+              const Divider(
+                height: 1,
+                thickness: 1,
+                color: AppColors.feedDivider,
+                indent: AppSpacing.cardPadding,
+                endIndent: AppSpacing.cardPadding,
+              ),
+            _buildItemRow(_jwServiceItems[i]),
+          ],
+          const SizedBox(height: 4),
+        ],
       ),
     );
   }

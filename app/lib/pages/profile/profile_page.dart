@@ -3,12 +3,18 @@ import 'package:flutter/services.dart';
 
 import '../../api/achievement_api.dart';
 import '../../api/auth_service.dart';
+import '../../api/pdm_api.dart';
 import '../../api/profile_api.dart';
+import '../../models/pdm_models.dart';
 import '../../models/user_session.dart';
 import '../../services/recently_viewed_store.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/badge_icon.dart';
 import '../../widgets/user_avatar.dart';
+import '../pdm/pdm_connection_page.dart';
+import '../pdm/pdm_growth_page.dart';
+import '../schedule/empty_classroom_page.dart';
+import '../schedule/exam_schedule_page.dart';
 import '../schedule/grade_query_page.dart';
 import '../schedule/schedule_page.dart';
 import '../service/my_requests_page.dart';
@@ -70,6 +76,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Map<String, dynamic>? _stats;
   Map<String, dynamic>? _author;
   Map<String, dynamic>? _achievement;
+  PdmConnection? _pdmConnection;
   List<(String, String)> _badges = _builtInBadges;
   Set<String> _unlocked = const {};
 
@@ -89,11 +96,13 @@ class _ProfilePageState extends State<ProfilePage> {
       AchievementApi.fetchProfile(),
       AchievementApi.fetchCatalog(),
       AchievementApi.fetchState(),
+      PdmApi.connection().then<PdmConnection?>((c) => c).catchError((_) => null),
     ]);
     if (!mounted) return;
     final achievement = results[3] as Map<String, dynamic>?;
     final catalog = results[4] as Map<String, dynamic>?;
     final state = results[5] as Map<String, dynamic>?;
+    final pdmConn = results[6] as PdmConnection?;
     final badges = <(String, String)>[];
     final rawBadges = catalog?['badges'];
     if (rawBadges is List) {
@@ -125,6 +134,7 @@ class _ProfilePageState extends State<ProfilePage> {
       _stats = results[1] as Map<String, dynamic>?;
       _author = results[2] as Map<String, dynamic>?;
       _achievement = achievement;
+      _pdmConnection = pdmConn;
       _badges = badges;
       _unlocked = unlocked;
       _loading = false;
@@ -535,6 +545,22 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ),
             _buildMenuItem(
+              title: '考试安排',
+              icon: Icons.event_note_outlined,
+              iconColor: const Color(0xFF2563EB),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ExamSchedulePage()),
+              ),
+            ),
+            _buildMenuItem(
+              title: '空教室查询',
+              icon: Icons.meeting_room_outlined,
+              iconColor: const Color(0xFF0D9488),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const EmptyClassroomPage()),
+              ),
+            ),
+            _buildMenuItem(
               title: '教务实名认证',
               icon: Icons.verified_user_outlined,
               iconColor: const Color(0xFF0284C7),
@@ -542,6 +568,32 @@ class _ProfilePageState extends State<ProfilePage> {
               onTap: () async {
                 await Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const JwAuthPage()),
+                );
+                if (mounted) _load();
+              },
+            ),
+            _buildMenuItem(
+              title: 'PDM 连接',
+              icon: Icons.link_rounded,
+              iconColor: const Color(0xFF059669),
+              trailing: _pdmConnection?.statusLabel ?? '去连接',
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        PdmConnectionPage(initialConnection: _pdmConnection),
+                  ),
+                );
+                if (mounted) _load();
+              },
+            ),
+            _buildMenuItem(
+              title: 'PDM 成长',
+              icon: Icons.insights_rounded,
+              iconColor: const Color(0xFF2563EB),
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PdmGrowthPage()),
                 );
                 if (mounted) _load();
               },
