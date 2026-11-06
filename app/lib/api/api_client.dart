@@ -456,6 +456,22 @@ class ApiClient {
     }
 
     if (response.statusCode >= 500) {
+      try {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is Map<String, dynamic>) {
+          final code = decoded['code']?.toString() ?? '';
+          final msg = decoded['message']?.toString() ?? '';
+          if (code.isNotEmpty) {
+            throw ApiException(
+              code: code,
+              message: msg.isNotEmpty ? msg : '服务暂时不可用，请稍后重试',
+              kind: ApiErrorKind.server,
+            );
+          }
+        }
+      } on ApiException {
+        rethrow;
+      } catch (_) {}
       throw ApiException(
         code: 'HTTP_${response.statusCode}',
         message: '服务暂时不可用，请稍后重试',
