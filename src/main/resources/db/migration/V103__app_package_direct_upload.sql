@@ -1,0 +1,20 @@
+CREATE TABLE app_package_upload (
+    id VARCHAR(36) PRIMARY KEY,
+    channel VARCHAR(32) NOT NULL,
+    target_version_id BIGINT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    file_size BIGINT NOT NULL,
+    object_key VARCHAR(512) NOT NULL,
+    oss_upload_id VARCHAR(512) NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    error_message VARCHAR(500) NULL,
+    version_id BIGINT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by BIGINT NOT NULL DEFAULT 0,
+    updated_by BIGINT NOT NULL DEFAULT 0,
+    deleted INT NOT NULL DEFAULT 0,
+    version INT NOT NULL DEFAULT 0,
+    UNIQUE KEY uk_app_package_upload_key (object_key),
+    KEY idx_app_package_upload_state (status, created_at)
+);

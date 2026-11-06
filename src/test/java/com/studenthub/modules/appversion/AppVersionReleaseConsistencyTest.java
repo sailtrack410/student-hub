@@ -15,7 +15,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -23,7 +22,14 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -34,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AppVersionReleaseConsistencyTest {
     @Autowired AppVersionService service;
     @MockitoSpyBean AppVersionMapper mapper;
-    @Autowired BinaryStorage storage;
+    @MockitoSpyBean BinaryStorage storage;
     @Autowired MockMvc mvc;
 
     @Test
@@ -51,7 +57,7 @@ class AppVersionReleaseConsistencyTest {
         try (var stream = storage.get(oldKey)) { assertArrayEquals(oldBytes, stream.readAllBytes()); }
         try (var stream = storage.get(newKey)) { assertArrayEquals(newBytes, stream.readAllBytes()); }
         long anotherVersion = draft(channel, 2, null), anotherChannel = draft(channel(), 1, null);
-        upload(anotherVersion, newBytes); upload(anotherChannel, newBytes);
+        upload(anotherVersion, apk("next")); upload(anotherChannel, newBytes);
         assertNotEquals(newKey, mapper.selectById(anotherVersion).getPackageKey());
         assertNotEquals(newKey, mapper.selectById(anotherChannel).getPackageKey());
     }
@@ -65,6 +71,19 @@ class AppVersionReleaseConsistencyTest {
         assertThrows(BusinessException.class, () -> service.uploadPackage(id, "x.apk", new ByteArrayInputStream(bytes), bytes.length + 1));
         assertEquals(key, mapper.selectById(id).getPackageKey());
         try (var stream = storage.get(key)) { assertArrayEquals(bytes, stream.readAllBytes()); }
+    }
+
+    @Test
+    void objectStorageDownloadRedirectsWithoutReadingPackageThroughServer() throws Exception {
+        long id = draft(channel(), 1, null);
+        upload(id, ApkFixtures.read("v1")); service.publish(id);
+        doReturn("https://oss.example/release.apk").when(storage).presign(anyString(), anyInt());
+        try {
+            mvc.perform(get("/api/public/app-version/" + id + "/package"))
+                    .andExpect(status().isFound()).andExpect(header().string("Location", "https://oss.example/release.apk"));
+            verify(storage, never()).get(anyString());
+            assertEquals(1L, mapper.selectById(id).getDownloadCount());
+        } finally { reset(storage); }
     }
 
     @Test
@@ -118,10 +137,29 @@ class AppVersionReleaseConsistencyTest {
         assertEquals("DRAFT", mapper.selectById(next).getStatus());
     }
 
+    @Test
+    void failedStorageDoesNotCreateEmptyDraftOrDestroyExistingDraftPackage() {
+        String channel = channel(), emptyChannel = channel();
+        byte[] original = ApkFixtures.read("v1"), replacement = ApkFixtures.read("v1-repacked");
+        var saved = service.createFromApk(channel, "app.apk", new ByteArrayInputStream(original), original.length);
+        doThrow(new IllegalStateException("simulated object storage failure"))
+                .when(storage).putStream(anyString(), any(), anyLong(), anyString());
+        try {
+            assertThrows(IllegalStateException.class, () -> service.createFromApk(emptyChannel,
+                    "app.apk", new ByteArrayInputStream(original), original.length));
+            assertThrows(IllegalStateException.class, () -> service.createFromApk(channel,
+                    "app.apk", new ByteArrayInputStream(replacement), replacement.length));
+        } finally { reset(storage); }
+        assertFalse(service.list("ANDROID", null).stream().anyMatch(v -> emptyChannel.equals(v.channel())));
+        var actual = mapper.selectById(saved.id());
+        assertEquals(saved.packageSha256(), actual.getPackageSha256());
+        assertEquals("DRAFT", actual.getStatus());
+    }
+
     private long draft(String channel, int code, String url) {
         return service.create(new AdminAppVersionRequest("ANDROID", channel, code, "1." + code, 0, false, "notes", url)).id();
     }
     private void upload(long id, byte[] bytes) { service.uploadPackage(id, "app.apk", new ByteArrayInputStream(bytes), bytes.length); }
     private static String channel() { return "T_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase(); }
-    private static byte[] apk(String text) { return ("PK\u0003\u0004" + text).getBytes(StandardCharsets.UTF_8); }
+    private static byte[] apk(String text) { return ApkFixtures.read(switch (text) { case "new" -> "v1-repacked"; case "next" -> "v2"; default -> "v1"; }); }
 }

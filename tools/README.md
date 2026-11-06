@@ -34,3 +34,15 @@ python3 tools/seed_app_demo.py --base-url http://127.0.0.1:9000 --run-id demo-20
 ```
 
 使用 dev 账号 `requester / dispatcher / worker`（统一密码 `DevOnly123!`）。脚本会真实上传 1×1 PNG 作为图片，不伪造外部 URL；重复用不同 `--run-id` 运行会新增记录。
+
+## publish_app.py
+
+开发机 APK 推包：自动解析和验证签名、保存更新日志、创建/复用草稿、上传、可选发布和公开下载摘要校验。仅依赖 Python 3 标准库。
+
+```bash
+# 先在环境变量 STUDENTHUB_ADMIN_TOKEN 中设置管理端登录令牌。
+python3 tools/publish_app.py --base-url https://mycc.sailtrack.cn --apk /absolute/path/app.apk --notes-file /absolute/path/notes.txt
+# 加 --publish 才会立即发布；--build 可先用开发机签名配置构建 release APK。
+```
+
+完整说明：[开发机安装包发布](../docs/方案/开发机安装包发布.md)。

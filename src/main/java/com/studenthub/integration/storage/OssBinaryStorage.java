@@ -5,6 +5,13 @@ import com.aliyun.oss.OSSClientBuilder;
 import com.aliyun.oss.ClientBuilderConfiguration;
 import com.aliyun.oss.model.ObjectMetadata;
 import com.aliyun.oss.model.OSSObject;
+import com.aliyun.oss.model.InitiateMultipartUploadRequest;
+import com.aliyun.oss.model.ListPartsRequest;
+import com.aliyun.oss.model.PartETag;
+import com.aliyun.oss.model.GeneratePresignedUrlRequest;
+import com.aliyun.oss.model.CompleteMultipartUploadRequest;
+import com.aliyun.oss.model.AbortMultipartUploadRequest;
+import com.aliyun.oss.HttpMethod;
 import com.studenthub.modules.file.config.FileProperties;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +23,8 @@ import java.io.InputStream;
 import java.net.URI;
 import java.util.Date;
 import java.util.Objects;
+import java.util.List;
+import java.util.ArrayList;
 
 /**
  * 阿里云 OSS 对象存储适配器：FileProperties.storage=oss 时由路由使用。
@@ -35,6 +44,58 @@ public class OssBinaryStorage implements BinaryStorage {
     private volatile Holder holder;
 
     private record Holder(OSS client, String bucket, String endpoint, String friendlyName, String fingerprint) {
+    }
+
+    public record UploadPart(int number, String url) {}
+    public record ReleaseObject(long size, String etag) {}
+
+    public String beginReleaseUpload(String key) {
+        Holder current = holder();
+        var request = new InitiateMultipartUploadRequest(current.bucket(), key);
+        ObjectMetadata metadata = new ObjectMetadata();
+        metadata.setContentType("application/vnd.android.package-archive");
+        request.setObjectMetadata(metadata);
+        return current.client().initiateMultipartUpload(request).getUploadId();
+    }
+
+    public List<UploadPart> releaseUploadUrls(String key, String uploadId, int count) {
+        Holder current = holder();
+        List<UploadPart> parts = new ArrayList<>();
+        for (int number = 1; number <= count; number++) {
+            var request = new GeneratePresignedUrlRequest(current.bucket(), key, HttpMethod.PUT);
+            request.setExpiration(new Date(System.currentTimeMillis() + 30 * 60 * 1000L));
+            request.setContentType("application/octet-stream");
+            request.addQueryParameter("uploadId", uploadId);
+            request.addQueryParameter("partNumber", String.valueOf(number));
+            parts.add(new UploadPart(number, current.client().generatePresignedUrl(request).toString()));
+        }
+        return parts;
+    }
+
+    public void completeReleaseUpload(String key, String uploadId, long expectedSize, long partSize) {
+        Holder current = holder();
+        var listing = current.client().listParts(new ListPartsRequest(current.bucket(), key, uploadId));
+        var parts = listing.getParts().stream().sorted(java.util.Comparator.comparingInt(p -> p.getPartNumber())).toList();
+        int count = (int) ((expectedSize + partSize - 1) / partSize);
+        if (listing.isTruncated() || parts.size() != count) throw new IllegalArgumentException("安装包分片尚未全部上传");
+        for (int index = 0; index < count; index++) {
+            long size = Math.min(partSize, expectedSize - index * partSize);
+            if (parts.get(index).getPartNumber() != index + 1 || parts.get(index).getSize() != size)
+                throw new IllegalArgumentException("安装包分片大小不一致，请重新上传");
+        }
+        current.client().completeMultipartUpload(new CompleteMultipartUploadRequest(current.bucket(), key, uploadId,
+                new ArrayList<>(parts.stream().map(p -> new PartETag(p.getPartNumber(), p.getETag())).toList())));
+    }
+
+    public ReleaseObject releaseObject(String key) {
+        Holder current = holder();
+        var metadata = current.client().getSimplifiedObjectMeta(current.bucket(), key);
+        return new ReleaseObject(metadata.getSize(), metadata.getETag());
+    }
+
+    public void abortReleaseUpload(String key, String uploadId) {
+        Holder current = holder();
+        current.client().abortMultipartUpload(new AbortMultipartUploadRequest(current.bucket(), key, uploadId));
     }
 
     @Override
