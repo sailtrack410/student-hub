@@ -37,7 +37,7 @@
     <p id="description">好友分享了一条校园动态。在 App 中查看完整内容，参与同学们的讨论。</p>
     <nav aria-label="打开分享内容">
       <a id="open-app" class="primary" hidden>打开 App <span aria-hidden="true">&nbsp;↗</span></a>
-      <a href="https://mycc.sailtrack.cn/download/">下载 App</a>
+      <a id="download-app" href="https://mycc.sailtrack.cn/download/">下载 App</a>
     </nav>
     <p class="hint" id="hint">打开后如需登录，登录完成会继续进入这条动态。</p>
   </main>
@@ -47,8 +47,19 @@
     const target = segments.length === 2 && segments[0] === 'c' ? segments[1] : '';
     if (/^[A-Za-z0-9]{1,19}$/.test(target)) {
       const link = document.getElementById('open-app');
-      link.href = `studenthub://p/${encodeURIComponent(target)}`;
+      const downloadUrl = 'https://mycc.sailtrack.cn/download/';
+      const android = /Android/i.test(navigator.userAgent);
+      link.href = android
+        ? `intent://p/${target}#Intent;scheme=studenthub;package=com.studenthub.app;S.browser_fallback_url=${encodeURIComponent(downloadUrl)};end`
+        : `studenthub://p/${target}`;
       link.hidden = false;
+      const canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      canonical.href = `https://mycc.sailtrack.cn/c/${target}`;
+      document.head.appendChild(canonical);
+      if (/MicroMessenger|QQ\//i.test(navigator.userAgent)) {
+        document.getElementById('hint').textContent = '请在右上角菜单中选择在浏览器打开，再打开 App。';
+      }
     } else {
       document.getElementById('title').textContent = '分享链接无效';
       document.getElementById('description').textContent = '请向分享者获取完整链接，也可以打开 App 浏览校园社区。';
