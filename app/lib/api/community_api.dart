@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/community_models.dart';
 import '../services/community_feed_cache.dart';
 import '../services/session_store.dart';
+import '../services/message_state_events.dart';
 import 'location_api.dart';
 import 'api_client.dart';
 
@@ -425,6 +426,7 @@ class CommunityApi {
         '/api/app/community/messages/read?withUserId=$withUserId',
         body: messageIds.isEmpty ? {} : {'messageIds': messageIds},
       );
+      MessageStateEvents.changed();
     } catch (_) {}
   }
 

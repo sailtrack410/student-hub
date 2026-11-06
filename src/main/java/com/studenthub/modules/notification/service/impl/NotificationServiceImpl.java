@@ -49,7 +49,7 @@ public class NotificationServiceImpl implements NotificationService {
     public PageResult<NotificationResponse> pageMy(Long recipientId, MyNotificationQuery query) {
         LambdaQueryWrapper<NotificationEntity> wrapper = new LambdaQueryWrapper<NotificationEntity>()
                 .eq(NotificationEntity::getRecipientId, recipientId)
-                .eq(query.unreadOnly() != null && query.unreadOnly(), NotificationEntity::getReadAt, null)
+                .isNull(Boolean.TRUE.equals(query.unreadOnly()), NotificationEntity::getReadAt)
                 .like(query.communityOnly() != null && query.communityOnly(), NotificationEntity::getNotificationType, "COMMUNITY_")
                 .notLike(query.communityOnly() == null || !query.communityOnly(), NotificationEntity::getNotificationType, "COMMUNITY_")
                 .orderByDesc(NotificationEntity::getCreatedAt);
@@ -81,7 +81,7 @@ public class NotificationServiceImpl implements NotificationService {
         update.setId(entity.getId());
         update.setReadAt(LocalDateTime.now());
         update.setVersion(entity.getVersion());
-        notificationMapper.updateById(update);
+        if (notificationMapper.updateById(update) > 0) unreadChanged(recipientId);
     }
 
     @Override
@@ -89,10 +89,15 @@ public class NotificationServiceImpl implements NotificationService {
     public void markAllRead(Long recipientId, boolean communityOnly) {
         NotificationEntity update = new NotificationEntity();
         update.setReadAt(LocalDateTime.now());
-        notificationMapper.update(update, new LambdaQueryWrapper<NotificationEntity>()
+        int changed = notificationMapper.update(update, new LambdaQueryWrapper<NotificationEntity>()
                 .eq(NotificationEntity::getRecipientId, recipientId)
                 .like(communityOnly, NotificationEntity::getNotificationType, "COMMUNITY_")
                 .notLike(!communityOnly, NotificationEntity::getNotificationType, "COMMUNITY_")
                 .isNull(NotificationEntity::getReadAt));
+        if (changed > 0) unreadChanged(recipientId);
+    }
+
+    private void unreadChanged(Long recipientId) {
+        outbox.enqueueRealtime("unread:" + java.util.UUID.randomUUID(), recipientId, "UNREAD_CHANGED", java.util.Map.of());
     }
 }

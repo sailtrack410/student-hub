@@ -103,10 +103,8 @@ public class DirectMessageServiceImpl implements DirectMessageService {
             latest.putIfAbsent(peerId, message);
         }
         Map<Long, Long> unreadByPeer = new LinkedHashMap<>();
-        for (Map<String, Object> row : messageMapper.unreadByPeer(user.campusId(), user.userId())) {
-            Object sender = row.get("senderId");
-            Object count = row.get("cnt");
-            if (sender instanceof Number s && count instanceof Number c) unreadByPeer.put(s.longValue(), c.longValue());
+        for (var row : messageMapper.unreadByPeer(user.campusId(), user.userId())) {
+            unreadByPeer.put(row.senderId(), row.cnt());
         }
         return latest.entrySet().stream().map(entry -> {
             UserEntity peer = userMapper.selectById(entry.getKey());
@@ -116,6 +114,24 @@ public class DirectMessageServiceImpl implements DirectMessageService {
                     avatar, message.getContent(), message.getCreatedAt(),
                     webSocketHandler.isOnline(entry.getKey()), unreadByPeer.getOrDefault(entry.getKey(), 0L));
         }).toList();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markAllRead(AuthenticatedUser user) {
+        var unread = messageMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<CommunityDirectMessageEntity>()
+                .eq(CommunityDirectMessageEntity::getCampusId, user.campusId())
+                .eq(CommunityDirectMessageEntity::getReceiverId, user.userId())
+                .isNull(CommunityDirectMessageEntity::getReadAt));
+        Map<Long, List<Long>> bySender = new LinkedHashMap<>();
+        for (var message : unread) {
+            if (messageMapper.markReadById(message.getId(), user.userId()) > 0) {
+                bySender.computeIfAbsent(message.getSenderId(), ignored -> new java.util.ArrayList<>()).add(message.getId());
+            }
+        }
+        if (!bySender.isEmpty()) unreadChanged(user.userId());
+        bySender.forEach((senderId, ids) -> outbox.enqueueRealtime("direct-read:" + java.util.UUID.randomUUID(), senderId, "READ",
+                Map.of("readerId", user.userId(), "messageIds", ids, "readAt", java.time.LocalDateTime.now().toString())));
     }
 
     @Override
@@ -146,7 +162,8 @@ public class DirectMessageServiceImpl implements DirectMessageService {
     public MessageReceiptResponse markRead(AuthenticatedUser user, Long withUserId, List<Long> messageIds) {
         requirePeer(user, withUserId);
         if (messageIds == null || messageIds.isEmpty()) {
-            messageMapper.markConversationRead(user.campusId(), user.userId(), withUserId);
+            int changed = messageMapper.markConversationRead(user.campusId(), user.userId(), withUserId);
+            if (changed > 0) unreadChanged(user.userId());
             outbox.enqueueRealtime("direct-read:" + java.util.UUID.randomUUID(), withUserId, "READ",
                     Map.of("readerId", user.userId(), "readAt", java.time.LocalDateTime.now().toString()));
             return new MessageReceiptResponse(0, List.of(), java.time.LocalDateTime.now());
@@ -165,7 +182,12 @@ public class DirectMessageServiceImpl implements DirectMessageService {
         bySender.forEach((senderId, ids) -> outbox.enqueueRealtime("direct-read:" + java.util.UUID.randomUUID(), senderId, "READ",
                 Map.of("readerId", user.userId(), "messageIds", ids,
                         "readAt", java.time.LocalDateTime.now().toString())));
+        if (!updated.isEmpty()) unreadChanged(user.userId());
         return new MessageReceiptResponse(updated.size(), updated, java.time.LocalDateTime.now());
+    }
+
+    private void unreadChanged(Long recipientId) {
+        outbox.enqueueRealtime("unread:" + java.util.UUID.randomUUID(), recipientId, "UNREAD_CHANGED", Map.of());
     }
 
     @Override
@@ -186,9 +208,9 @@ public class DirectMessageServiceImpl implements DirectMessageService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void markConversationRead(AuthenticatedUser user, Long withUserId) {
-        requirePeer(user, withUserId);
-        messageMapper.markConversationRead(user.campusId(), user.userId(), withUserId);
+        markRead(user, withUserId, List.of());
     }
 
     private UserEntity requirePeer(AuthenticatedUser user, Long peerId) {

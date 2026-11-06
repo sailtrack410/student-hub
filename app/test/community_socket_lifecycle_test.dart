@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smartcampus_app/api/api_client.dart';
 import 'package:smartcampus_app/services/community_socket.dart';
+import 'package:smartcampus_app/services/message_state_events.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 class _ControlledSink implements WebSocketSink {
@@ -113,6 +114,14 @@ void main() {
       unawaited(channel.incoming.close());
     }
     await client.clearToken();
+  });
+
+  test('recipient read invalidation is delivered without incrementing counts', () async {
+    var changes=0;
+    final listener=MessageStateEvents.changes.listen((_) => changes++);
+    final connecting=socket.connect();await _flush();channels.single.handshake.complete();await connecting;
+    channels.single.incoming.add(jsonEncode({'type':'UNREAD_CHANGED','data':{}}));
+    await _flush();expect(changes,1);await listener.cancel();
   });
 
   test('退出登录后迟到的握手不会恢复旧连接或转发旧消息', () async {

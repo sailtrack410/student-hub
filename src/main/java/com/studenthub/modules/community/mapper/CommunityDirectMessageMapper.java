@@ -12,6 +12,8 @@ import java.util.Map;
 
 @Mapper
 public interface CommunityDirectMessageMapper extends BaseMapper<CommunityDirectMessageEntity> {
+    record UnreadByPeer(Long senderId, Long cnt) {}
+
     @Select("SELECT * FROM community_direct_message WHERE campus_id = #{campusId} AND deleted = 0 "
             + "AND ((sender_id = #{userId} AND receiver_id = #{withUserId}) "
             + "OR (sender_id = #{withUserId} AND receiver_id = #{userId})) "
@@ -31,7 +33,7 @@ public interface CommunityDirectMessageMapper extends BaseMapper<CommunityDirect
     @Select("SELECT sender_id AS senderId, COUNT(*) AS cnt FROM community_direct_message "
             + "WHERE campus_id = #{campusId} AND receiver_id = #{userId} AND deleted = 0 AND read_at IS NULL "
             + "GROUP BY sender_id")
-    List<Map<String, Object>> unreadByPeer(@Param("campusId") Long campusId, @Param("userId") Long userId);
+    List<UnreadByPeer> unreadByPeer(@Param("campusId") Long campusId, @Param("userId") Long userId);
 
     @Update("UPDATE community_direct_message SET delivered_at = COALESCE(delivered_at, CURRENT_TIMESTAMP) "
             + "WHERE id = #{messageId} AND receiver_id = #{receiverId} AND deleted = 0")

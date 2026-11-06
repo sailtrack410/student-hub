@@ -11,6 +11,7 @@ public interface DirectMessageService {
     List<DirectMessageResponse> conversation(AuthenticatedUser user, Long withUserId);
     DirectMessageResponse send(AuthenticatedUser user, SendDirectMessageRequest request);
     List<com.studenthub.modules.community.controller.dto.DirectConversationResponse> contacts(AuthenticatedUser user);
+    void markAllRead(AuthenticatedUser user);
     long unreadCount(AuthenticatedUser user);
     void markConversationRead(AuthenticatedUser user, Long withUserId);
     MessageReceiptResponse markDelivered(AuthenticatedUser user, List<Long> messageIds);
