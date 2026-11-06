@@ -12,6 +12,7 @@ plugins {
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 val hasReleaseSigning = keystorePropertiesFile.exists()
+val localTestBuild = providers.environmentVariable("STUDENTHUB_LOCAL_TEST").orNull == "true"
 if (hasReleaseSigning) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
@@ -28,7 +29,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.studenthub.app"
+        applicationId = if (localTestBuild) "com.studenthub.app.local" else "com.studenthub.app"
+        manifestPlaceholders["appLabel"] = if (localTestBuild) "绵城码上办·本地测试" else "绵城码上办"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
