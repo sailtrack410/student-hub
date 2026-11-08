@@ -65,6 +65,7 @@ class EvaluationServiceImplTest {
         completedRequest.setRequesterId(1002L);
         completedRequest.setTitle("宿舍报修");
         completedRequest.setStatus("COMPLETED");
+        completedRequest.setFlowType("REPAIR");
         workOrder = new WorkOrderEntity();
         workOrder.setId(4001L);
         workOrder.setRequestId(3001L);

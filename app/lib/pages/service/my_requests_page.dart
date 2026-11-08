@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../../api/api_client.dart';
 import '../../api/pdm_api.dart';
+import '../../api/study_api.dart';
 import '../../api/service_request_api.dart';
 import '../../models/pdm_models.dart';
 import '../../models/service_request_models.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_status_panel.dart';
 import '../pdm/pdm_connection_page.dart';
+import '../study/study_todos_body.dart';
 import '../pdm/pdm_todo_list_page.dart';
 import 'work_order_detail_page.dart';
 
@@ -17,17 +19,20 @@ import 'work_order_detail_page.dart';
 class MyRequestsPage extends StatefulWidget {
   final int initialFilterIndex;
   final bool initialShowPdmTodos;
+  final bool initialShowStudyTodos;
   final PdmTasks? initialPdmTasks;
   final Future<Map<String, dynamic>?> Function({
     int pageNum,
     int pageSize,
     String? status,
-  })? requestsLoader;
+  })?
+  requestsLoader;
 
   const MyRequestsPage({
     super.key,
     this.initialFilterIndex = 0,
     this.initialShowPdmTodos = false,
+    this.initialShowStudyTodos = false,
     this.initialPdmTasks,
     this.requestsLoader,
   });
@@ -58,6 +63,8 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
 
   // PDM 成长待办 Tab 状态
   late bool _showPdmTodos;
+  late bool _showStudyTodos;
+  int _studyTotal = 0;
   PdmTasks _pdmTasks = const PdmTasks();
   bool _pdmLoading = false;
   bool _pdmLoadedOnce = false;
@@ -83,7 +90,8 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
   @override
   void initState() {
     super.initState();
-    _showPdmTodos = widget.initialShowPdmTodos;
+    _showPdmTodos = widget.initialShowPdmTodos || widget.initialShowStudyTodos;
+    _showStudyTodos = !widget.initialShowPdmTodos;
     _selectedFilterIndex = widget.initialFilterIndex
         .clamp(0, _filters.length - 1)
         .toInt();
@@ -131,9 +139,8 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
   }
 
   Future<void> _openPdmConnection() async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => const PdmConnectionPage()));
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const PdmConnectionPage()));
     if (mounted) _loadPdmTodos(refresh: true);
   }
 
@@ -152,10 +159,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       setState(() => _loadingMore = true);
     }
 
-    final page = await _fetchPage(
-      pageNum: _page,
-      pageSize: _pageSize,
-    );
+    final page = await _fetchPage(pageNum: _page, pageSize: _pageSize);
     if (!mounted || generation != _loadGeneration) return;
 
     if (page == null) {
@@ -181,10 +185,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
         _items.length < _total &&
         _page <= _maxAutoPrefetchPages) {
       setState(() => _loadingMore = true);
-      final nextPage = await _fetchPage(
-        pageNum: _page,
-        pageSize: _pageSize,
-      );
+      final nextPage = await _fetchPage(pageNum: _page, pageSize: _pageSize);
       if (!mounted || generation != _loadGeneration) return;
       if (nextPage == null) {
         setState(() => _loadingMore = false);
@@ -327,7 +328,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
         backgroundColor: AppColors.card,
         elevation: 0,
         title: const Text(
-          '我的申请',
+          '我的申请与待办',
           style: TextStyle(
             fontFamily: AppTypography.fontFamily,
             fontSize: AppTypography.navTitleSize,
@@ -344,6 +345,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
                 : () {
                     if (_showPdmTodos) {
                       _loadPdmTodos(refresh: true);
+                      StudyStateEvents.changed();
                     } else {
                       _load(reset: true);
                     }
@@ -358,15 +360,61 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
           if (!_showPdmTodos) _buildFilterBar(),
           Expanded(
             child: _showPdmTodos
-                ? PdmTodoListBody(
-                    tasks: _pdmTasks,
-                    loading: _pdmLoading,
-                    errorCode: _pdmErrorCode,
-                    errorMessage: _pdmErrorMessage,
-                    onRefresh: () => _loadPdmTodos(refresh: true),
-                    onOpenConnection: _openPdmConnection,
-                    onTapTask: (task) =>
-                        PdmActionNavigator.open(context, task.action),
+                ? Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                key: const ValueKey('todos-study-tab'),
+                                label: Text('学习待办 ($_studyTotal)'),
+                                selected: _showStudyTodos,
+                                onSelected: (_) =>
+                                    setState(() => _showStudyTodos = true),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ChoiceChip(
+                                key: const ValueKey('todos-pdm-tab'),
+                                label: Text(
+                                  '成长待办·PDM (${_pdmTasks.pendingCount})',
+                                ),
+                                selected: !_showStudyTodos,
+                                onSelected: (_) =>
+                                    setState(() => _showStudyTodos = false),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: IndexedStack(
+                          index: _showStudyTodos ? 0 : 1,
+                          children: [
+                            StudyTodosBody(
+                              onCountChanged: (count) {
+                                if (mounted) {
+                                  setState(() => _studyTotal = count);
+                                }
+                              },
+                            ),
+                            PdmTodoListBody(
+                              tasks: _pdmTasks,
+                              loading: _pdmLoading,
+                              errorCode: _pdmErrorCode,
+                              errorMessage: _pdmErrorMessage,
+                              onRefresh: () => _loadPdmTodos(refresh: true),
+                              onOpenConnection: _openPdmConnection,
+                              onTapTask: (task) =>
+                                  PdmActionNavigator.open(context, task.action),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   )
                 : _buildBody(),
           ),
@@ -433,9 +481,9 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
                 ),
                 alignment: Alignment.center,
                 child: Text(
-                  _pdmTasks.pendingCount > 0
-                      ? '我的待办 (${_pdmTasks.pendingCount})'
-                      : '我的待办 (PDM)',
+                  _pdmTasks.pendingCount + _studyTotal > 0
+                      ? '我的待办 (${_pdmTasks.pendingCount + _studyTotal})'
+                      : '我的待办',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -519,7 +567,11 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       return const AppStatusPanel(title: '正在加载申请', loading: true);
     }
     if (_error && _items.isEmpty) {
-      return AppStatusPanel(title: '申请列表加载失败', onRetry: () => _load(reset: true), retryLabel: '重新加载');
+      return AppStatusPanel(
+        title: '申请列表加载失败',
+        onRetry: () => _load(reset: true),
+        retryLabel: '重新加载',
+      );
     }
 
     final visible = _visibleItems;

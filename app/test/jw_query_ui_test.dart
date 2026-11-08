@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:smartcampus_app/api/api_client.dart';
 import 'package:smartcampus_app/api/jw_query_api.dart';
+import 'package:smartcampus_app/api/study_api.dart';
 import 'package:smartcampus_app/models/jw_query_models.dart';
 import 'package:smartcampus_app/models/service_catalog_models.dart';
 import 'package:smartcampus_app/pages/schedule/empty_classroom_page.dart';
@@ -14,6 +15,7 @@ import 'package:smartcampus_app/pages/service/service_hall_page.dart';
 
 void main() {
   late ApiClient originalClient;
+  late ApiClient originalStudyClient;
   late List<http.Request> requests;
   late http.Response Function(http.Request) handler;
 
@@ -27,6 +29,7 @@ void main() {
 
   setUp(() {
     originalClient = JwQueryApi.client;
+    originalStudyClient = StudyApi.client;
     requests = [];
     JwQueryApi.client = ApiClient(
       client: MockClient((req) async {
@@ -34,10 +37,12 @@ void main() {
         return handler(req);
       }),
     );
+    StudyApi.client = JwQueryApi.client;
   });
 
   tearDown(() {
     JwQueryApi.client = originalClient;
+    StudyApi.client = originalStudyClient;
   });
 
   test('encodeSectionParam compacts contiguous ranges and sorts numbers', () {
@@ -68,7 +73,21 @@ void main() {
             },
           });
         }
-        if (req.url.path == '/api/app/exams') {
+        if (req.url.path == '/api/app/study/exams/9000000000000001') {
+          return jsonResponse(200, {
+            'success': true,
+            'code': 'OK',
+            'data': {
+              'id': '9000000000000001',
+              'courseCode': 'C001',
+              'courseName': '高等数学',
+              'seatNo': '07',
+              'semesterName': '2026-2027学年第一学期',
+              'roundName': '期末考试',
+            },
+          });
+        }
+        if (req.url.path == '/api/app/study/exams') {
           return jsonResponse(200, {
             'success': true,
             'code': 'OK',
@@ -81,6 +100,7 @@ void main() {
               'totalCount': 1,
               'exams': [
                 {
+                  'id': '9000000000000001',
                   'courseCode': 'C001',
                   'courseName': '高等数学',
                   'examDate': '2026-11-12',
@@ -320,7 +340,9 @@ void main() {
       expect(find.text('请选择时段后查询'), findsOneWidget);
 
       // Select week 10
-      await tester.tap(find.byKey(const ValueKey('classroom-week-picker-trigger')));
+      await tester.tap(
+        find.byKey(const ValueKey('classroom-week-picker-trigger')),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('classroom-week-option-10')));
       await tester.pumpAndSettle();
@@ -332,7 +354,9 @@ void main() {
       await tester.pump();
 
       // Submit query
-      await tester.tap(find.byKey(const ValueKey('classroom-submit-query-btn')));
+      await tester.tap(
+        find.byKey(const ValueKey('classroom-submit-query-btn')),
+      );
       await tester.pumpAndSettle();
 
       final queryReqs = requests
@@ -350,10 +374,7 @@ void main() {
       // Modify draft weekday to 周四 without submitting -> shows dirty banner, keeps committed summary
       await tester.tap(find.byKey(const ValueKey('classroom-weekday-4')));
       await tester.pump();
-      expect(
-        find.text('筛选条件已修改，以下为上一组条件的结果；请点击“查询空教室”更新'),
-        findsOneWidget,
-      );
+      expect(find.text('筛选条件已修改，以下为上一组条件的结果；请点击“查询空教室”更新'), findsOneWidget);
       expect(find.textContaining('第10周 · 周三 · 第5—6节'), findsOneWidget);
 
       // Load more still uses committed snapshot (weekday=3, page=2)

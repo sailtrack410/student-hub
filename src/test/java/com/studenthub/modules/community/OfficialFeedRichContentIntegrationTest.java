@@ -18,7 +18,7 @@ class OfficialFeedRichContentIntegrationTest extends AdminApiTestSupport {
     void sourcesAndTextOnlyImportKeepFullFormattingAndAttachmentsAfterSaveAndPublish() throws Exception {
         String token = login("admin");
         JsonNode sources = ok(getJson("/api/admin/official-feed/sources", token, Map.of()));
-        assertEquals(14, sources.size());
+        assertTrue(sources.size() >= 14, "保留内置资讯来源，允许其他测试新增来源");
         assertTrue(sources.findValuesAsText("sourceName").contains("商学院·学院新闻"));
         assertTrue(java.util.stream.StreamSupport.stream(sources.spliterator(), false)
                 .anyMatch(s -> s.path("sourceName").asText().equals("教务处·高教信息") && s.path("enabled").asBoolean()));

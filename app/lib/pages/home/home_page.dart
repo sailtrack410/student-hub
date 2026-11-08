@@ -33,6 +33,7 @@ import 'widgets/home_community_preview.dart';
 import 'widgets/home_course_card.dart';
 import 'widgets/home_service_hub.dart';
 import 'widgets/home_section_status.dart';
+import 'widgets/study_upcoming_card.dart';
 import '../community/post_detail_page.dart';
 import '../login/login_page.dart';
 import '../pdm/pdm_connection_page.dart';
@@ -820,6 +821,7 @@ class _HomePageState extends State<HomePage>
               )
             else if (hasAnnouncement)
               _buildBroadcastBar(),
+            const StudyUpcomingCard(),
             if (_dashboardData?.inProgressRequest != null) ...[
               const SizedBox(height: 6),
               _buildPendingActionCard(),

@@ -15,6 +15,7 @@ import '../pdm/pdm_connection_page.dart';
 import '../pdm/pdm_growth_page.dart';
 import '../schedule/empty_classroom_page.dart';
 import '../schedule/exam_schedule_page.dart';
+import '../study/study_plan_list_page.dart';
 import '../schedule/grade_query_page.dart';
 import '../schedule/schedule_page.dart';
 import '../service/my_requests_page.dart';
@@ -96,7 +97,9 @@ class _ProfilePageState extends State<ProfilePage> {
       AchievementApi.fetchProfile(),
       AchievementApi.fetchCatalog(),
       AchievementApi.fetchState(),
-      PdmApi.connection().then<PdmConnection?>((c) => c).catchError((_) => null),
+      PdmApi.connection()
+          .then<PdmConnection?>((c) => c)
+          .catchError((_) => null),
     ]);
     if (!mounted) return;
     final achievement = results[3] as Map<String, dynamic>?;
@@ -524,25 +527,25 @@ class _ProfilePageState extends State<ProfilePage> {
               title: '我的申请',
               icon: Icons.assignment_outlined,
               iconColor: AppColors.brand,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const MyRequestsPage()),
-              ),
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const MyRequestsPage())),
             ),
             _buildMenuItem(
               title: '我的课表',
               icon: Icons.calendar_month_outlined,
               iconColor: AppColors.accentDeep,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SchedulePage()),
-              ),
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const SchedulePage())),
             ),
             _buildMenuItem(
               title: '成绩与绩点',
               icon: Icons.military_tech_outlined,
               iconColor: const Color(0xFF7C3AED),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const GradeQueryPage()),
-              ),
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const GradeQueryPage())),
             ),
             _buildMenuItem(
               title: '考试安排',
@@ -550,6 +553,14 @@ class _ProfilePageState extends State<ProfilePage> {
               iconColor: const Color(0xFF2563EB),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const ExamSchedulePage()),
+              ),
+            ),
+            _buildMenuItem(
+              title: '复习计划',
+              icon: Icons.checklist_rounded,
+              iconColor: AppColors.brand,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const StudyPlanListPage()),
               ),
             ),
             _buildMenuItem(
@@ -566,9 +577,9 @@ class _ProfilePageState extends State<ProfilePage> {
               iconColor: const Color(0xFF0284C7),
               trailing: isAuthorized ? '已认证' : '去认证',
               onTap: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const JwAuthPage()),
-                );
+                await Navigator.of(
+                  context,
+                ).push(MaterialPageRoute(builder: (_) => const JwAuthPage()));
                 if (mounted) _load();
               },
             ),

@@ -249,7 +249,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
 
     // 页面骨架与真实筛选标签存在，不再渲染假申请卡片
-    expect(find.text('我的申请'), findsOneWidget);
+    expect(find.text('办事申请'), findsOneWidget);
     expect(find.text('全部'), findsOneWidget);
     expect(find.text('处理中'), findsOneWidget);
     expect(find.text('待验收'), findsOneWidget);

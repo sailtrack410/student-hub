@@ -1,7 +1,8 @@
 -- 开发环境演示数据：三条处于不同状态的申请，便于直接调试派单与处理流程
 -- requester=1002 worker=1003 dispatcher=1004
+-- 幂等种子：共享 dev 库重放时跳过已存在的固定 ID 行（同 V1_1）。
 
-INSERT INTO service_request
+INSERT IGNORE INTO service_request
     (id, request_no, campus_id, item_id, item_name, category_id, requester_id, title, form_data, status,
      handler_organization_id, submitted_at, created_at, updated_at, created_by, updated_by, deleted, version)
 VALUES
@@ -15,7 +16,7 @@ VALUES
      '{"purpose":"实习求职","copies":2,"remark":"用于暑期实习入职材料。"}',
      'COMPLETED', 10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1002, 1002, 0, 0);
 
-INSERT INTO work_order
+INSERT IGNORE INTO work_order
     (id, order_no, request_id, campus_id, item_id, title, assigned_organization_id, assignee_id, assignee_name,
      status, priority, assigned_at, started_at, completed_at, created_at, updated_at, created_by, updated_by,
      deleted, version)
@@ -25,7 +26,7 @@ VALUES
     (4002, 'WO-DEV-4002', 3003, 1, 3001, '在读证明开具（实习求职）', 10, 1003, '开发维修员', 'COMPLETED', 'NORMAL',
      CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1004, 1003, 0, 0);
 
-INSERT INTO service_request_log
+INSERT IGNORE INTO service_request_log
     (id, request_id, work_order_id, action, from_status, to_status, operator_id, operator_name, comment,
      created_at, updated_at, created_by, updated_by, deleted, version)
 VALUES
@@ -46,7 +47,7 @@ VALUES
     (5008, 3003, 4002, 'COMPLETE', 'PROCESSING', 'COMPLETED', 1003, '开发维修员', '电子证明已开具，请查收',
      CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1003, 1003, 0, 0);
 
-INSERT INTO notification
+INSERT IGNORE INTO notification
     (id, recipient_id, notification_type, title, content, related_type, related_id, read_at,
      created_at, updated_at, created_by, updated_by, deleted, version)
 VALUES

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../../api/api_client.dart';
 import '../../api/jw_query_api.dart';
+import '../../models/study_models.dart';
+import '../study/study_classroom_page.dart';
 import '../../models/jw_query_models.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_status_panel.dart';
@@ -74,8 +76,15 @@ class _ClassroomQuerySnapshot {
 /// 首次进入仅加载学校筛选条件，用户选择教学周、星期与节次后点击“查询空教室”才发起查询。
 class EmptyClassroomPage extends StatefulWidget {
   final ClassroomFilters? initialFilters;
+  final String? planId;
+  final StudySessionView? session;
 
-  const EmptyClassroomPage({super.key, this.initialFilters});
+  const EmptyClassroomPage({
+    super.key,
+    this.initialFilters,
+    this.planId,
+    this.session,
+  }) : assert((planId == null) == (session == null));
 
   @override
   State<EmptyClassroomPage> createState() => _EmptyClassroomPageState();
@@ -117,6 +126,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.planId != null) return;
     if (widget.initialFilters != null) {
       _applyFilters(widget.initialFilters!, resetCampusAndBuilding: true);
       _filtersLoading = false;
@@ -420,11 +430,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
         !report.hasNextPage) {
       return;
     }
-    await _executeQuerySnapshot(
-      snapshot,
-      page: report.page + 1,
-      append: true,
-    );
+    await _executeQuerySnapshot(snapshot, page: report.page + 1, append: true);
   }
 
   Future<void> _onPullRefresh() async {
@@ -560,6 +566,12 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.planId != null) {
+      return StudyClassroomPage(
+        planId: widget.planId!,
+        sessionId: widget.session!.id,
+      );
+    }
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -598,10 +610,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
 
     final filters = _filters;
     if (filters == null) {
-      return AppStatusPanel(
-        title: '教室筛选条件加载失败',
-        onRetry: _loadFilters,
-      );
+      return AppStatusPanel(title: '教室筛选条件加载失败', onRetry: _loadFilters);
     }
 
     return RefreshIndicator(
@@ -671,10 +680,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
   Widget _buildFilterFormCard(ClassroomFilters filters) {
     final disabled = _filtersLoading || _queryLoading;
     final buildingItems = <DropdownMenuItem<String?>>[
-      const DropdownMenuItem<String?>(
-        value: null,
-        child: Text('全部楼栋'),
-      ),
+      const DropdownMenuItem<String?>(value: null, child: Text('全部楼栋')),
       ...filters.buildings.map(
         (b) => DropdownMenuItem<String?>(
           value: b.code,
@@ -684,10 +690,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
     ];
 
     final roomTypeItems = <DropdownMenuItem<String?>>[
-      const DropdownMenuItem<String?>(
-        value: null,
-        child: Text('全部类型'),
-      ),
+      const DropdownMenuItem<String?>(value: null, child: Text('全部类型')),
       ...filters.roomTypes.map(
         (t) => DropdownMenuItem<String?>(
           value: t.code,
@@ -710,7 +713,8 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
           _buildLabeledDropdown<String>(
             label: '学期',
             dropdownKey: const ValueKey('classroom-semester-dropdown'),
-            value: filters.availableSemesters.any(
+            value:
+                filters.availableSemesters.any(
                   (s) => s.code == _draftSemesterCode,
                 )
                 ? _draftSemesterCode
@@ -763,9 +767,8 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
                 child: _buildLabeledDropdown<String?>(
                   label: '楼栋',
                   dropdownKey: const ValueKey('classroom-building-dropdown'),
-                  value: filters.buildings.any(
-                        (b) => b.code == _draftBuildingId,
-                      )
+                  value:
+                      filters.buildings.any((b) => b.code == _draftBuildingId)
                       ? _draftBuildingId
                       : null,
                   hint: '全部楼栋',
@@ -974,9 +977,8 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
                   child: _buildLabeledDropdown<String?>(
                     label: '类型',
                     dropdownKey: const ValueKey('classroom-type-dropdown'),
-                    value: filters.roomTypes.any(
-                          (t) => t.code == _draftRoomType,
-                        )
+                    value:
+                        filters.roomTypes.any((t) => t.code == _draftRoomType)
                         ? _draftRoomType
                         : null,
                     hint: '全部类型',
@@ -1158,9 +1160,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
   Widget _buildResultArea(ClassroomFilters filters) {
     // 没有有效学期或校区时，显示不可查询状态
     if (!filters.canQuery) {
-      return const AppStatusPanel(
-        title: '当前暂无可查询的排课学期或校区',
-      );
+      return const AppStatusPanel(title: '当前暂无可查询的排课学期或校区');
     }
 
     if (_errorCode != null) {
@@ -1252,9 +1252,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
         ),
         const SizedBox(height: 8),
         if (report.total == 0)
-          const AppStatusPanel(
-            title: '该时段暂无符合条件的空教室',
-          )
+          const AppStatusPanel(title: '该时段暂无符合条件的空教室')
         else ...[
           for (final room in _accumulatedRooms) ...[
             _buildRoomCard(room),

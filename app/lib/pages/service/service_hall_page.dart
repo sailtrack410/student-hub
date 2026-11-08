@@ -18,6 +18,7 @@ import '../homework/homework_page.dart';
 import '../pdm/pdm_growth_page.dart';
 import '../schedule/empty_classroom_page.dart';
 import '../schedule/exam_schedule_page.dart';
+import '../study/study_plan_list_page.dart';
 import '../schedule/schedule_page.dart';
 import 'my_requests_page.dart';
 import 'repair_apply_page.dart';
@@ -204,6 +205,13 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
 
   static const List<ServiceItemData> _jwServiceItems = [
     ServiceItemData(
+      itemId: 'JW-STUDY-PLANS',
+      itemCode: 'JW-STUDY-PLANS',
+      categoryCode: 'JW',
+      name: '复习计划',
+      summary: '安排复习、自习与考后复盘',
+    ),
+    ServiceItemData(
       itemId: 'JW-EXAM-SCHEDULE',
       itemCode: 'JW-EXAM-SCHEDULE',
       categoryCode: 'JW',
@@ -290,16 +298,19 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
   }
 
   void _openItem(ServiceItemData item) {
+    if (item.itemCode == 'JW-STUDY-PLANS') {
+      Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const StudyPlanListPage()));
+      return;
+    }
     if (item.itemCode == 'JW-EXAM-SCHEDULE') {
-      Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => const ExamSchedulePage()));
+      Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const ExamSchedulePage()));
       return;
     }
     if (item.itemCode == 'JW-EMPTY-CLASSROOM') {
-      Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => const EmptyClassroomPage()));
+      Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const EmptyClassroomPage()));
       return;
     }
     if (item.isRepair) {
@@ -581,7 +592,9 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
         constraints: const BoxConstraints(
           minHeight: AppSpacing.preferredTapTarget,
         ),
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.cardGroupGap),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.cardGroupGap,
+        ),
         decoration: BoxDecoration(
           color: AppColors.chipBg,
           borderRadius: BorderRadius.circular(19),
@@ -653,7 +666,11 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
       );
     }
     if (_error) {
-      return AppStatusPanel(title: '服务目录加载失败', onRetry: _load, retryLabel: '重新加载');
+      return AppStatusPanel(
+        title: '服务目录加载失败',
+        onRetry: _load,
+        retryLabel: '重新加载',
+      );
     }
     if (_categories.isEmpty) return const AppStatusPanel(title: '暂无可用服务');
     if (_keyword.trim().isNotEmpty) return _buildSearchResult();
@@ -811,11 +828,7 @@ class _ServiceHallPageState extends State<ServiceHallPage> {
                   color: accentColor,
                 ),
               ),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 18,
-                color: accentColor,
-              ),
+              Icon(Icons.chevron_right_rounded, size: 18, color: accentColor),
             ],
           ),
         ),

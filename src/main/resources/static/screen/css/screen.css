@@ -461,12 +461,14 @@ body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans 
 
 /* ==================== 任务流：数据一览 ==================== */
 .data-grid { flex: 1; display: flex; gap: 24px; padding: 0 28px 24px; min-height: 0; }
-.data-grid .col { flex: 1; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.data-grid .col { flex: 1; display: flex; flex-direction: column; gap: 20px; min-width: 0; min-height: 0; }
 .panel {
     background: var(--card); border-radius: 22px; box-shadow: var(--shadow-card);
     padding: 20px 24px; display: flex; flex-direction: column;
+    overflow: hidden;
 }
 .panel.grow { flex: 1; min-height: 0; }
+.panel-head { flex-shrink: 0; }
 .panel-head h2 { font-size: 23px; font-weight: 800; color: var(--ink-2); }
 .stat-row { display: flex; gap: 14px; margin-top: 14px; }
 .stat { flex: 1; background: #F8FAFC; border-radius: 16px; padding: 16px 10px; text-align: center; }
@@ -475,7 +477,7 @@ body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans 
 .stat .num.orange { color: var(--orange); }
 .stat .num.purple { color: var(--purple); }
 .stat .label { font-size: 16px; color: var(--ink-3); margin-top: 4px; }
-.kpi-row { display: flex; gap: 16px; }
+.kpi-row { display: flex; gap: 16px; flex-shrink: 0; }
 .kpi {
     flex: 1; border-radius: 20px; padding: 20px 18px; color: #fff;
     background: var(--grad-brand); box-shadow: 0 10px 26px rgba(37, 99, 235, .25);
@@ -485,11 +487,12 @@ body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans 
 .kpi.k4 { background: linear-gradient(135deg, #8B5CF6, #6D28D9); }
 .kpi .num { font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .kpi .label { font-size: 17px; opacity: .92; margin-top: 4px; }
-.chart { flex: 1; min-height: 200px; margin-top: 8px; }
+.chart { position: relative; flex: 1; min-height: 0; width: 100%; margin-top: 8px; overflow: hidden; }
 .status-badges { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
 .status-badge { font-size: 18px; font-weight: 700; padding: 10px 20px; border-radius: 999px; background: #F1F5F9; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .status-badge b { color: var(--brand); margin-left: 6px; }
-.feed { list-style: none; margin-top: 10px; overflow: hidden; }
+.feed { flex: 1; min-height: 0; list-style: none; margin-top: 10px; overflow-y: auto; scrollbar-width: none; }
+.feed::-webkit-scrollbar { display: none; }
 .feed li { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px dashed var(--line); font-size: 19px; }
 .feed .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 .feed .fname { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }

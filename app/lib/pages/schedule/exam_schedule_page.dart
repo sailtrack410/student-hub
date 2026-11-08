@@ -4,6 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../../api/api_client.dart';
 import '../../api/jw_query_api.dart';
+import '../../api/study_api.dart';
+import '../../models/study_models.dart';
+import '../study/study_plan_list_page.dart';
+import '../study/study_plan_detail_page.dart';
 import '../../models/jw_query_models.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_status_panel.dart';
@@ -13,13 +17,9 @@ import '../profile/jw_auth_page.dart';
 /// 支持学期与轮次筛选、考试卡片列表、点击进入考试详情、下拉刷新及三种成功空态区分。
 class ExamSchedulePage extends StatefulWidget {
   final ExamFilters? initialFilters;
-  final ExamReport? initialReport;
+  final StudyExamList? initialReport;
 
-  const ExamSchedulePage({
-    super.key,
-    this.initialFilters,
-    this.initialReport,
-  });
+  const ExamSchedulePage({super.key, this.initialFilters, this.initialReport});
 
   @override
   State<ExamSchedulePage> createState() => _ExamSchedulePageState();
@@ -27,7 +27,7 @@ class ExamSchedulePage extends StatefulWidget {
 
 class _ExamSchedulePageState extends State<ExamSchedulePage> {
   ExamFilters? _filters;
-  ExamReport? _report;
+  StudyExamList? _report;
 
   String? _selectedSemesterCode;
   String? _selectedRoundCode;
@@ -177,7 +177,7 @@ class _ExamSchedulePageState extends State<ExamSchedulePage> {
     });
 
     try {
-      final report = await JwQueryApi.fetchExams(
+      final report = await StudyApi.fetchExams(
         semesterCode: semesterCode,
         round: roundCode,
         cancellation: cancel,
@@ -257,10 +257,7 @@ class _ExamSchedulePageState extends State<ExamSchedulePage> {
       _errorMessage = null;
     });
     unawaited(
-      _loadReport(
-        semesterCode: _selectedSemesterCode!,
-        roundCode: nextRound,
-      ),
+      _loadReport(semesterCode: _selectedSemesterCode!, roundCode: nextRound),
     );
   }
 
@@ -592,10 +589,7 @@ class _ExamSchedulePageState extends State<ExamSchedulePage> {
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
           children: [
             const SizedBox(height: 60),
-            AppStatusPanel(
-              title: '当前轮次暂无考试安排',
-              message: roundMsg,
-            ),
+            AppStatusPanel(title: '当前轮次暂无考试安排', message: roundMsg),
             const SizedBox(height: 16),
             Center(
               child: Text(
@@ -659,7 +653,7 @@ class _ExamSchedulePageState extends State<ExamSchedulePage> {
     );
   }
 
-  Widget _buildExamCard(ExamItem exam, int index, ExamReport report) {
+  Widget _buildExamCard(StudyExamView exam, int index, StudyExamList report) {
     final dateAndTime = <String>[
       if (exam.examDate != null && exam.examDate!.trim().isNotEmpty)
         exam.examDate!.trim(),
@@ -673,16 +667,14 @@ class _ExamSchedulePageState extends State<ExamSchedulePage> {
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          Navigator.of(context).push(
+        onTap: () async {
+          await Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) => ExamDetailPage(
-                exam: exam,
-                semesterName: report.semesterName ?? _filters?.semesterName,
-                roundName: report.roundName,
-              ),
+              builder: (_) =>
+                  ExamDetailPage(examId: exam.id, initialStudyExam: exam),
             ),
           );
+          if (mounted) await _onPullRefresh();
         },
         child: Container(
           padding: const EdgeInsets.all(AppSpacing.cardPadding),
@@ -768,20 +760,73 @@ class _ExamSchedulePageState extends State<ExamSchedulePage> {
 
 /// 考试详情页
 /// 展示课程名称、课程编号、学期、轮次、日期、时间、地点、座位和考试类型。
-class ExamDetailPage extends StatelessWidget {
-  final ExamItem exam;
-  final String? semesterName;
-  final String? roundName;
+class ExamDetailPage extends StatefulWidget {
+  final String examId;
+  final StudyExamView? initialStudyExam;
 
   const ExamDetailPage({
     super.key,
-    required this.exam,
-    this.semesterName,
-    this.roundName,
+    required this.examId,
+    this.initialStudyExam,
   });
 
   @override
+  State<ExamDetailPage> createState() => _ExamDetailPageState();
+}
+
+class _ExamDetailPageState extends State<ExamDetailPage> {
+  StudyExamView? _exam;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _exam = widget.initialStudyExam;
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final exam = await StudyApi.fetchExam(widget.examId);
+      if (mounted) {
+        setState(() {
+          _exam = exam;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e is ApiException ? e.message : '考试详情加载失败';
+        });
+      }
+    }
+  }
+
+  Future<void> _openPlan() async {
+    final exam = _exam;
+    if (exam == null || _loading || _error != null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => exam.hasPlan
+            ? StudyPlanDetailPage(planId: exam.planId!)
+            : StudyPlanFormPage(exam: exam),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final exam = _exam;
+    final semesterName = exam?.semesterName;
+    final roundName = exam?.roundName;
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -805,52 +850,87 @@ class ExamDetailPage extends StatelessWidget {
           ),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(AppSpacing.pageHorizontal),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.cardPadding),
-            decoration: BoxDecoration(
-              color: AppColors.card,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.feedDivider),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      body: exam == null
+          ? AppStatusPanel(
+              title: _error ?? '正在加载考试详情',
+              loading: _loading,
+              onRetry: _error == null ? null : _load,
+            )
+          : ListView(
+              padding: const EdgeInsets.all(AppSpacing.pageHorizontal),
               children: [
-                Text(
-                  exam.courseName,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.textPrimary,
-                    height: AppTypography.titleLineHeight,
+                if (_error != null)
+                  AppStatusPanel(title: _error!, onRetry: _load),
+                if (_loading) const LinearProgressIndicator(),
+                Container(
+                  padding: const EdgeInsets.all(AppSpacing.cardPadding),
+                  decoration: BoxDecoration(
+                    color: AppColors.card,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.feedDivider),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        exam.courseName,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPrimary,
+                          height: AppTypography.titleLineHeight,
+                        ),
+                      ),
+                      const Divider(height: 24, color: AppColors.feedDivider),
+                      _detailRow('课程编号', exam.displayCourseCode),
+                      _detailRow(
+                        '考试学期',
+                        (semesterName != null && semesterName.trim().isNotEmpty)
+                            ? semesterName.trim()
+                            : '—',
+                      ),
+                      _detailRow(
+                        '考试轮次',
+                        (roundName != null && roundName.trim().isNotEmpty)
+                            ? roundName.trim()
+                            : '—',
+                      ),
+                      _detailRow('考试日期', exam.displayDate),
+                      _detailRow('考试时间', exam.displayTime),
+                      _detailRow('考试地点', exam.displayLocation),
+                      _detailRow('座位号', exam.displaySeatNo),
+                      _detailRow('考试类型', exam.displayExamType, isLast: true),
+                      const SizedBox(height: 16),
+                      Text(
+                        exam.countdownOrStatusText(),
+                        style: const TextStyle(
+                          color: AppColors.brand,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (exam.isSourceMissing)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text('学校当前列表未返回该考试，请确认最新安排。'),
+                        ),
+                      if (exam.hasPlan || exam.canCreatePlan) ...[
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            key: const ValueKey('exam-plan-action'),
+                            onPressed: _loading || _error != null
+                                ? null
+                                : _openPlan,
+                            child: Text(exam.hasPlan ? '查看复习计划' : '加入复习计划'),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const Divider(height: 24, color: AppColors.feedDivider),
-                _detailRow('课程编号', exam.displayCourseCode),
-                _detailRow(
-                  '考试学期',
-                  (semesterName != null && semesterName!.trim().isNotEmpty)
-                      ? semesterName!.trim()
-                      : '—',
-                ),
-                _detailRow(
-                  '考试轮次',
-                  (roundName != null && roundName!.trim().isNotEmpty)
-                      ? roundName!.trim()
-                      : '—',
-                ),
-                _detailRow('考试日期', exam.displayDate),
-                _detailRow('考试时间', exam.displayTime),
-                _detailRow('考试地点', exam.displayLocation),
-                _detailRow('座位号', exam.displaySeatNo),
-                _detailRow('考试类型', exam.displayExamType, isLast: true),
               ],
             ),
-          ),
-        ],
-      ),
     );
   }
 
