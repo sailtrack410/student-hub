@@ -14,6 +14,8 @@ public interface AiAssistantDataService {
      */
     AiAssistantResolved resolveSchedule(Long userId, LocalDate date, Integer dayOfWeek);
 
+    AiAssistantResolved resolveScheduleWeek(Long userId, LocalDate anchor);
+
     /** 查我的申请（可选状态过滤），返回最近申请概要与查看入口。 */
     AiAssistantResolved resolveMyRequests(Long userId, String statusFilter);
 

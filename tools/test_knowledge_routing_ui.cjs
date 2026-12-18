@@ -1,0 +1,26 @@
+const vm = require('node:vm');
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const requests=[];
+const api={get:async()=>[],post:async(path,body)=>{requests.push({path,body});},put:async(path,body)=>{requests.push({path,body});}};
+const context={window:{AdminContext:{campuses:[{campusId:'1',campusName:'主校区'}]}},Vue:{ref:value=>({value}),reactive:x=>x,computed:get=>({get value(){return get();}}),onUnmounted:()=>{}},ElementPlus:{ElMessage:{success:()=>{},error:()=>{}}},ElementPlusIconsVue:{Plus:{}},setTimeout,clearTimeout};
+context.window.AdminApi=api;
+context.window.Vue=context.Vue;
+context.window.ElementPlus=context.ElementPlus;
+context.window.AdminPages={};
+vm.createContext(context);
+const source=fs.readFileSync('src/main/resources/static/admin/js/pages/knowledge.js','utf8');
+vm.runInContext(source,context);
+(async()=>{
+ const page=context.window.AdminPages.KnowledgeBasePage || context.window.KnowledgeBasePage;
+ assert(page,'knowledge page registration');
+ const ui=page.setup();
+ ui.form.name='流程指南';ui.form.assistantIntents=['REPAIR-DORM','GRADES'];ui.form.campusId='1';
+ ui.saveBase();await Promise.resolve();
+ assert.deepEqual(Array.from(requests[0].body.assistantIntents),['REPAIR-DORM','GRADES']);
+ assert.equal(requests[0].body.campusId,'1');
+ ui.form.campusId=null;ui.saveBase();await Promise.resolve();
+ assert.equal(requests[1].body.campusId,null);
+ assert.equal(ui.campuses.value[0].campusName,'主校区');
+ console.log('PASS: routing intents preserved; campus selection and global reset serialized');
+})().catch(e=>{console.error(e);process.exitCode=1;});

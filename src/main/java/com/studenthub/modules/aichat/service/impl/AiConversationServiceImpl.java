@@ -166,8 +166,8 @@ public class AiConversationServiceImpl implements AiConversationService {
         } else {
             bundle = contextAssembler.assemble(conversation, content,
                     resolved == null ? null : resolved.contextText(), documentText, imageDataUrls,
-                    userMessage.getId(), false);
-            sources = toSources(bundle.sources());
+                    userMessage.getId(), false, intent.knowledgeRouteCode(), user.campusId());
+            sources = mergedSources(resolved, bundle.sources());
             BusinessException failure = null;
             boolean success = false;
             try {
@@ -187,8 +187,8 @@ public class AiConversationServiceImpl implements AiConversationService {
                         conversation.getId(), bundle.estimatedTokens());
                 bundle = contextAssembler.assemble(conversation, content,
                         resolved == null ? null : resolved.contextText(), documentText, imageDataUrls,
-                        userMessage.getId(), true);
-                sources = toSources(bundle.sources());
+                        userMessage.getId(), true, intent.knowledgeRouteCode(), user.campusId());
+                sources = mergedSources(resolved, bundle.sources());
                 try {
                     ChatCall call = callChatOnce(bundle.messages(), false);
                     reply = call.reply();
@@ -317,8 +317,8 @@ public class AiConversationServiceImpl implements AiConversationService {
             } else {
                 bundle = contextAssembler.assemble(conversation, content,
                         resolved == null ? null : resolved.contextText(), documentText, imageDataUrls,
-                        userMessage.getId(), false);
-                sources = toSources(bundle.sources());
+                        userMessage.getId(), false, intent.knowledgeRouteCode(), user.campusId());
+                sources = mergedSources(resolved, bundle.sources());
                 StringBuilder streamed = new StringBuilder();
                 BusinessException failure = null;
                 boolean success = false;
@@ -356,8 +356,8 @@ public class AiConversationServiceImpl implements AiConversationService {
                             conversation.getId(), bundle.estimatedTokens());
                     bundle = contextAssembler.assemble(conversation, content,
                             resolved == null ? null : resolved.contextText(), documentText, imageDataUrls,
-                            userMessage.getId(), true);
-                    sources = toSources(bundle.sources());
+                            userMessage.getId(), true, intent.knowledgeRouteCode(), user.campusId());
+                    sources = mergedSources(resolved, bundle.sources());
                     try {
                         AiChatService.StreamDone[] done = new AiChatService.StreamDone[1];
                         StringBuilder retried = new StringBuilder();
@@ -466,6 +466,13 @@ public class AiConversationServiceImpl implements AiConversationService {
             sources.add(new AiSourceResponse(hit.fileName(), hit.page(), hit.titlePath(), hit.score(), snippet));
         }
         return sources;
+    }
+
+    private List<AiSourceResponse> mergedSources(AiAssistantResolved resolved, List<com.studenthub.modules.rag.controller.dto.RagTestResponse.RagHit> hits) {
+        List<AiSourceResponse> all = new ArrayList<>();
+        if (resolved != null) all.addAll(resolved.sources());
+        all.addAll(toSources(hits));
+        return all;
     }
 
     private String serializeSources(List<AiSourceResponse> sources) {
@@ -602,12 +609,43 @@ public class AiConversationServiceImpl implements AiConversationService {
         return distinct;
     }
 
+    private final com.studenthub.modules.grades.service.GradesService gradesService;
+
+    private AiAssistantResolved resolveGrades(AuthenticatedUser user, String question) {
+        var actions = List.of(new com.studenthub.modules.aichat.controller.dto.AiActionResponse(
+                "GRADES", "查看成绩与绩点", null, null, "/pages/grades/index"));
+        try {
+            var report = gradesService.report(user, "ALL", "EFFECTIVE", null, null);
+            String scope = "入学以来";
+            if (question != null && (question.contains("本学期") || question.contains("这学期"))) {
+                var today = java.time.LocalDate.now();
+                int year = today.getMonthValue() >= 8 ? today.getYear() : today.getYear() - 1;
+                String term = today.getMonthValue() >= 2 && today.getMonthValue() < 8 ? "第二学期" : "第一学期";
+                String academicYear = year + "-" + (year + 1);
+                var selected = report.terms().stream().filter(t -> t.termName() != null
+                        && t.termName().replace(" ", "").contains(academicYear)
+                        && t.termName().contains(term)).toList();
+                report = new com.studenthub.modules.grades.controller.dto.GradeReportResponse("TERM", "EFFECTIVE", selected, null);
+                scope = academicYear + "学年" + term + "（未提供该学期合计，不能使用全学段GPA代替）";
+            }
+            return AiAssistantResolved.of("本人教务有效成绩（范围：" + scope + "；本轮读取，可能使用5分钟缓存）。"
+                    + "只引用返回字段，不推算未返回成绩或绩点；terms为空时明确该范围暂无成绩。\n"
+                    + objectMapper.writeValueAsString(report), actions);
+        } catch (com.studenthub.exception.BusinessException ex) {
+            return AiAssistantResolved.of("本人成绩读取未成功：" + ex.getMessage()
+                    + "。不得声称查询成功，不得生成成绩或绩点；请到成绩页完成教务认证后重试。", actions);
+        } catch (Exception ex) {
+            return AiAssistantResolved.of("本人成绩服务暂不可用。未取得任何成绩，不得编造，请到成绩页重试。", actions);
+        }
+    }
+
     private AiAssistantResolved resolveForIntent(AiIntentMatch intent, AuthenticatedUser user) {
         return switch (intent.intent()) {
             case SCHEDULE_DAY -> assistantDataService.resolveSchedule(user.userId(), intent.date(), intent.dayOfWeek());
-            case SCHEDULE_WEEK -> assistantDataService.resolveSchedule(user.userId(), null, null);
+            case SCHEDULE_WEEK -> assistantDataService.resolveScheduleWeek(user.userId(), intent.date());
             case MY_REQUESTS -> assistantDataService.resolveMyRequests(user.userId(), intent.statusFilter());
             case SERVICE_ACTION -> assistantDataService.resolveServiceItem(intent.itemCode(), user.campusId());
+            case GRADES -> resolveGrades(user, intent.itemName());
             case FALLBACK -> null;
         };
     }
@@ -616,7 +654,8 @@ public class AiConversationServiceImpl implements AiConversationService {
         return switch (intent.intent()) {
             case SCHEDULE_DAY, SCHEDULE_WEEK -> "AI 暂时无法总结，但课表信息已经为你查到啦，点下方卡片直接看课表～";
             case MY_REQUESTS -> "AI 暂时无法总结，申请进度已经为你列好啦，点下方卡片直接查看详情～";
-            case SERVICE_ACTION -> "AI 暂时开小差了，点下方卡片可以直接办理服务～";
+            case SERVICE_ACTION -> resolved == null ? "服务指南暂不可用，请到服务大厅重试。" : resolved.contextText();
+            case GRADES -> resolved == null ? "成绩查询暂不可用，请到成绩页重试。" : resolved.contextText();
             case FALLBACK -> CampusAssistantPrompts.DEGRADED_REPLY;
         };
     }

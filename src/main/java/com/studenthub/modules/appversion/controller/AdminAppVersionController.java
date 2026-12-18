@@ -3,6 +3,8 @@ package com.studenthub.modules.appversion.controller;
 import com.studenthub.common.Result;
 import com.studenthub.modules.appversion.controller.dto.AdminAppVersionRequest;
 import com.studenthub.modules.appversion.controller.dto.AppVersionResponse;
+import com.studenthub.modules.appversion.controller.dto.AppPackageMetadata;
+import com.studenthub.modules.appversion.controller.dto.AppVersionMetadataRequest;
 import com.studenthub.modules.appversion.service.AppVersionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -37,6 +39,28 @@ import java.util.List;
 public class AdminAppVersionController {
 
     private final AppVersionService appVersionService;
+
+    @PostMapping(value = "/from-apk", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    @Operation(summary = "上传 APK 并创建版本草稿", description = "一次上传完成签名校验、存储和版本识别；失败不创建空草稿，重试复用同版本草稿。")
+    public Result<AppVersionResponse> createFromApk(@RequestParam String fileName,
+                                                   @RequestParam(required = false) String channel,
+                                                   HttpServletRequest request) throws IOException {
+        return Result.success(appVersionService.createFromApk(channel, fileName,
+                request.getInputStream(), request.getContentLengthLong()));
+    }
+
+    @PostMapping(value = "/package-inspection", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    @Operation(summary = "读取并验证 APK 信息", description = "原始流上传，验证签名并读取版本与包名；不保存安装包或创建版本。")
+    public Result<AppPackageMetadata> inspect(@RequestParam String fileName, HttpServletRequest request) throws IOException {
+        return Result.success(appVersionService.inspectPackage(fileName, request.getInputStream(), request.getContentLengthLong()));
+    }
+
+    @PostMapping("/{id}/metadata")
+    @Operation(summary = "编辑版本说明与更新策略", description = "支持已发布和已下线版本；不改变版本号、渠道或安装包。")
+    public Result<AppVersionResponse> updateMetadata(@PathVariable Long id,
+                                                    @RequestBody @Valid AppVersionMetadataRequest request) {
+        return Result.success(appVersionService.updateMetadata(id, request));
+    }
 
     @GetMapping
     @Operation(summary = "版本列表", description = "按 versionCode 倒序；可按平台与状态过滤。",

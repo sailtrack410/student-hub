@@ -2,13 +2,13 @@ class GradeReport {
   final String range;
   final String scoreType;
   final List<GradeTerm> terms;
-  final GradeSummary summary;
+  final GradeSummary? summary;
 
   const GradeReport({
     this.range = 'ALL',
     this.scoreType = 'EFFECTIVE',
     this.terms = const [],
-    required this.summary,
+    this.summary,
   });
 
   factory GradeReport.fromJson(Map<String, dynamic> json) {
@@ -19,11 +19,9 @@ class GradeReport {
           .whereType<Map<String, dynamic>>()
           .map(GradeTerm.fromJson)
           .toList(),
-      summary: GradeSummary.fromJson(
-        json['summary'] is Map<String, dynamic>
-            ? json['summary'] as Map<String, dynamic>
-            : const {},
-      ),
+      summary: json['summary'] is Map<String, dynamic>
+          ? GradeSummary.fromJson(json['summary'] as Map<String, dynamic>)
+          : null,
     );
   }
 }
@@ -58,7 +56,7 @@ class GradeCourse {
   final String courseName;
   final double credit;
   final String score;
-  final double gradePoint;
+  final double? gradePoint;
   final String category;
   final String courseType;
   final bool passed;
@@ -67,7 +65,7 @@ class GradeCourse {
     required this.courseName,
     this.credit = 0,
     this.score = '',
-    this.gradePoint = 0,
+    this.gradePoint,
     this.category = '',
     this.courseType = '',
     this.passed = true,
@@ -78,7 +76,7 @@ class GradeCourse {
       courseName: json['courseName']?.toString() ?? '课程',
       credit: double.tryParse('${json['credit']}') ?? 0,
       score: json['score']?.toString() ?? '',
-      gradePoint: double.tryParse('${json['gradePoint']}') ?? 0,
+      gradePoint: double.tryParse('${json['gradePoint']}'),
       category: json['category']?.toString() ?? '',
       courseType: json['courseType']?.toString() ?? '',
       passed:
@@ -92,14 +90,14 @@ class GradeSummary {
   final int courseCount;
   final double credits;
   final double earnedCredits;
-  final double averageGradePoint;
+  final double? averageGradePoint;
   final double averageScore;
 
   const GradeSummary({
     this.courseCount = 0,
     this.credits = 0,
     this.earnedCredits = 0,
-    this.averageGradePoint = 0,
+    this.averageGradePoint,
     this.averageScore = 0,
   });
 
@@ -108,7 +106,7 @@ class GradeSummary {
       courseCount: int.tryParse('${json['courseCount']}') ?? 0,
       credits: double.tryParse('${json['credits']}') ?? 0,
       earnedCredits: double.tryParse('${json['earnedCredits']}') ?? 0,
-      averageGradePoint: double.tryParse('${json['averageGradePoint']}') ?? 0,
+      averageGradePoint: double.tryParse('${json['averageGradePoint']}'),
       averageScore: double.tryParse('${json['averageScore']}') ?? 0,
     );
   }

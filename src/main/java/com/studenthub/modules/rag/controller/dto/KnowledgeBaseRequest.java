@@ -1,6 +1,8 @@
 package com.studenthub.modules.rag.controller.dto;
 import jakarta.validation.constraints.*;
+import com.studenthub.modules.rag.util.KnowledgeBaseIntents;
 import java.math.BigDecimal;
+import java.util.List;
 public record KnowledgeBaseRequest(
         @NotBlank @Size(max=100) String name,
         @Size(max=500) String description,
@@ -13,4 +15,5 @@ public record KnowledgeBaseRequest(
         @Size(max=1000) String systemPrompt,
         Boolean assistantEnabled,
         @Min(200) @Max(32000) Integer ragTokenBudget,
-        @Min(0) @Max(1000) Integer assistantPriority) {}
+        @Min(0) @Max(1000) Integer assistantPriority,
+        @Size(max=10) List<@NotBlank @Pattern(regexp=KnowledgeBaseIntents.CODE_PATTERN) String> assistantIntents, @Positive Long campusId) {}

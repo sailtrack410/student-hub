@@ -1,9 +1,11 @@
-INSERT INTO sys_campus
+-- 幂等种子：共享 dev 库数据可能已存在（如 history 行被清理后重放），
+-- INSERT IGNORE 让重放变空操作，主键冲突降级为警告跳过。
+INSERT IGNORE INTO sys_campus
     (id, campus_code, campus_name, status, created_at, updated_at, created_by, updated_by, deleted, version)
 VALUES
     (1, 'DEMO', '示例大学', 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0);
 
-INSERT INTO sys_organization
+INSERT IGNORE INTO sys_organization
     (id, campus_id, parent_id, organization_code, organization_name, organization_type, sort_order, status,
      created_at, updated_at, created_by, updated_by, deleted, version)
 VALUES
@@ -11,7 +13,7 @@ VALUES
     (11, 1, 10, 'LOGISTICS', '后勤保障处', 'DEPARTMENT', 10, 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0),
     (12, 1, 11, 'REPAIR_TEAM', '维修班组', 'TEAM', 20, 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0);
 
-INSERT INTO sys_role
+INSERT IGNORE INTO sys_role
     (id, role_code, role_name, role_type, status, created_at, updated_at, created_by, updated_by, deleted, version)
 VALUES
     (1, 'PLATFORM_ADMIN', '平台管理员', 'ADMIN', 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0),
@@ -19,7 +21,7 @@ VALUES
     (3, 'WORKER', '服务人员', 'WORKER', 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0),
     (4, 'DISPATCHER', '调度员', 'DISPATCHER', 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0);
 
-INSERT INTO sys_permission
+INSERT IGNORE INTO sys_permission
     (id, permission_code, permission_name, permission_type, status, created_at, updated_at, created_by, updated_by,
      deleted, version)
 VALUES
@@ -32,7 +34,7 @@ VALUES
     (7, 'work-order:process', '处理工单', 'API', 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0),
     (8, 'work-order:dispatch', '派发工单', 'API', 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0);
 
-INSERT INTO sys_role_permission (id, role_id, permission_id, created_at, created_by)
+INSERT IGNORE INTO sys_role_permission (id, role_id, permission_id, created_at, created_by)
 VALUES
     (101, 1, 1, CURRENT_TIMESTAMP, 0),
     (102, 1, 2, CURRENT_TIMESTAMP, 0),
@@ -54,7 +56,7 @@ VALUES
     (404, 4, 7, CURRENT_TIMESTAMP, 0),
     (405, 4, 8, CURRENT_TIMESTAMP, 0);
 
-INSERT INTO sys_user
+INSERT IGNORE INTO sys_user
     (id, campus_id, default_organization_id, username, password_hash, display_name, status, created_at, updated_at,
      created_by, updated_by, deleted, version)
 VALUES
@@ -63,14 +65,14 @@ VALUES
     (1003, 1, 12, 'worker', '$2y$10$0A8Ea5.Rg.GmW7FXGTGlWONwJqaVE0IfNTma/k2t96C4rtY871dNy', '开发维修员', 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0),
     (1004, 1, 11, 'dispatcher', '$2y$10$0A8Ea5.Rg.GmW7FXGTGlWONwJqaVE0IfNTma/k2t96C4rtY871dNy', '开发调度员', 'ENABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0, 0, 0);
 
-INSERT INTO sys_user_organization (id, user_id, organization_id, primary_membership, created_at, created_by)
+INSERT IGNORE INTO sys_user_organization (id, user_id, organization_id, primary_membership, created_at, created_by)
 VALUES
     (10001, 1001, 10, 1, CURRENT_TIMESTAMP, 0),
     (10002, 1002, 10, 1, CURRENT_TIMESTAMP, 0),
     (10003, 1003, 12, 1, CURRENT_TIMESTAMP, 0),
     (10004, 1004, 11, 1, CURRENT_TIMESTAMP, 0);
 
-INSERT INTO sys_user_role (id, user_id, role_id, organization_id, data_scope, created_at, created_by)
+INSERT IGNORE INTO sys_user_role (id, user_id, role_id, organization_id, data_scope, created_at, created_by)
 VALUES
     (20001, 1001, 1, 10, 'ALL', CURRENT_TIMESTAMP, 0),
     (20002, 1002, 2, 10, 'SELF', CURRENT_TIMESTAMP, 0),

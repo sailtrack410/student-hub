@@ -2,7 +2,7 @@ name: smartcampus_app
 description: "SmartCampus Mobile App (Flutter)"
 publish_to: 'none'
 
-version: 1.1.7+7
+version: 1.1.16+123
 
 environment:
   sdk: ^3.13.5
@@ -32,6 +32,7 @@ dependencies:
   path_provider: ^2.1.6
   tencent_qq: ^1.0.0
   app_links: ^6.3.3
+  share_plus: ^13.3.1
 
 dev_dependencies:
   flutter_test:

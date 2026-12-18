@@ -3,14 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../api/message_api.dart';
+import '../../api/pdm_api.dart';
 import '../../models/community_models.dart';
 import '../../models/message_models.dart';
+import '../../models/pdm_models.dart';
 import '../../services/community_socket.dart';
 import '../../services/message_state_events.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/skeleton_shimmer.dart';
 import '../assistant/ai_assistant_page.dart';
 import '../community/chat_detail_page.dart';
+import '../pdm/pdm_notification_list_page.dart';
 import 'announcement_list_page.dart';
 import 'ai_todo_page.dart';
 import 'community_notification_list_page.dart';
@@ -78,10 +81,18 @@ class _NotificationCenterPageState extends State<NotificationCenterPage>
       iconColor: Color(0xFF7C3AED),
       bgColor: Color(0xFFF5F3FF),
     ),
+    _QuickEntry(
+      key: 'pdm',
+      label: 'PDM通知',
+      icon: Icons.school_rounded,
+      iconColor: Color(0xFF0D9488),
+      bgColor: Color(0xFFF0FDFA),
+    ),
   ];
 
   List<InboxItem> _items = [];
   MessageCategorySummary _summary = const MessageCategorySummary();
+  int _pdmUnreadCount = 0;
   bool _loading = true;
   bool _error = false;
   bool _loadingMore = false;
@@ -169,6 +180,9 @@ class _NotificationCenterPageState extends State<NotificationCenterPage>
 
     final page = await MessageApi.fetchInbox(pageNum: _pageNum, pageSize: 20);
     final summary = await MessageApi.fetchCategorySummary();
+    final pdmNotices = await PdmApi.notifications()
+        .then<PdmNotices?>((e) => e.content)
+        .catchError((_) => null);
 
     if (!mounted || generation != _loadGeneration) return;
     if (page == null) {
@@ -196,6 +210,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage>
       _hasMore = page.items.isNotEmpty && _loadedRecords < page.total;
       if (_hasMore) _pageNum++;
       if (summary != null) _summary = summary;
+      if (pdmNotices != null) _pdmUnreadCount = pdmNotices.unreadCount;
     });
   }
 
@@ -234,6 +249,8 @@ class _NotificationCenterPageState extends State<NotificationCenterPage>
         return _summary.announcementUnread;
       case 'ai':
         return _summary.aiTodoCount;
+      case 'pdm':
+        return _pdmUnreadCount;
       default:
         return 0;
     }
@@ -471,17 +488,23 @@ class _NotificationCenterPageState extends State<NotificationCenterPage>
           return Expanded(
             child: GestureDetector(
               onTap: () {
-                if (entry.key == 'announcement' || entry.key == 'ai') {
+                if (entry.key == 'announcement' ||
+                    entry.key == 'ai' ||
+                    entry.key == 'pdm') {
                   Navigator.of(context)
                       .push(
                         MaterialPageRoute(
-                          builder: (_) => entry.key == 'ai'
-                              ? const AiTodoPage()
-                              : const AnnouncementListPage(),
+                          builder: (_) => switch (entry.key) {
+                            'ai' => const AiTodoPage(),
+                            'pdm' => const PdmNotificationListPage(),
+                            _ => const AnnouncementListPage(),
+                          },
                         ),
                       )
                       .then((_) {
-                        if (mounted) _load(reset: true);
+                        if (!mounted) return;
+                        widget.onUnreadChanged?.call();
+                        _load(reset: true);
                       });
                   return;
                 }
@@ -570,7 +593,9 @@ class _NotificationCenterPageState extends State<NotificationCenterPage>
                             ),
                           ),
                         ),
-                        if (entry.key == 'announcement' || entry.key == 'ai')
+                        if (entry.key == 'announcement' ||
+                            entry.key == 'ai' ||
+                            entry.key == 'pdm')
                           const Icon(
                             Icons.chevron_right_rounded,
                             size: 13,

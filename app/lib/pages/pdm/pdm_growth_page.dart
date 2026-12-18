@@ -1,3 +1,5 @@
+import '../study/study_plan_list_page.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../api/api_client.dart';
@@ -771,6 +773,17 @@ class _PdmGrowthPageState extends State<PdmGrowthPage>
           ),
           const SizedBox(height: 12),
 
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.menu_book_outlined),
+              title: const Text('个人学习 · 复习计划'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const StudyPlanListPage()),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           // 4. 第三优先级：导师区域（区分 BOUND / UNBOUND / UNAVAILABLE）
           _buildOverviewMentorSection(overview),
           const SizedBox(height: 12),

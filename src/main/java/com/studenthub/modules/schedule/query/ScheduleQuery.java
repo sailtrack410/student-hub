@@ -16,7 +16,7 @@ public interface ScheduleQuery {
 
     record Course(String semesterCode, String semesterName, Integer dayOfWeek,
                   Integer startSection, Integer endSection, String weeks, Integer weekParity,
-                  String courseName, String teacher, String location) {}
+                  String courseName, String teacher, String location, String timeRange) {}
 
     record Semester(String semesterCode, String semesterName, LocalDate firstMonday, Integer totalWeeks) {}
 }

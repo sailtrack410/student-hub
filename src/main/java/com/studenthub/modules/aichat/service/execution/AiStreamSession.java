@@ -36,6 +36,12 @@ public final class AiStreamSession {
             }
             return null;
         }) {
+            @Override public boolean cancel(boolean mayInterruptIfRunning) {
+                // 线程中断可让 try-with-resources 注销上游回调，必须先通知上游。
+                if (mayInterruptIfRunning && !isDone()) cancellation.cancel();
+                return super.cancel(mayInterruptIfRunning);
+            }
+
             @Override protected void done() {
                 if (isCancelled()) cancellation.cancel();
                 resources.removeStream(this);

@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../api/community_api.dart';
 import '../../models/community_models.dart';
 import 'community_report_sheet.dart';
 
-/// APP-社区分享弹层 (对应画布 5:1370 节点，375 × 812)
-/// 严格依据 Ardot 设计规范实现社媒渠道行、功能操作行与快捷举报入口
+/// 社区帖子链接分享与复制入口。
 class CommunityShareSheet extends StatelessWidget {
   final CommunityPost post;
   final VoidCallback? onReport;
@@ -22,26 +22,42 @@ class CommunityShareSheet extends StatelessWidget {
     );
   }
 
-  Future<void> _copyPost(BuildContext context, {String? platform}) async {
-    // D-Share：分享文本带可跳 App 的短链（App Links 域名直跳，scheme 兜底）
-    final text = [
-      if (post.title.trim().isNotEmpty) post.title.trim(),
-      if (post.content.trim().isNotEmpty) post.content.trim(),
-      CommunityApi.shareLinkOf(post),
-    ].join('\n');
-    await Clipboard.setData(ClipboardData(text: text));
+  Future<void> _copyLink(BuildContext context) async {
+    await Clipboard.setData(
+      ClipboardData(text: CommunityApi.shareLinkOf(post)),
+    );
     if (!context.mounted) return;
     Navigator.of(context).pop();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          platform == null ? '帖子内容已复制到剪贴板' : '帖子内容已复制，可粘贴到$platform分享',
-        ),
-        duration: const Duration(seconds: 1),
+      const SnackBar(
+        content: Text('链接已复制'),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
+  }
+
+  Future<void> _sharePost(BuildContext context) async {
+    final box = context.findRenderObject() as RenderBox?;
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: CommunityApi.shareTextOf(post),
+          subject: post.title.trim().isEmpty ? null : post.title.trim(),
+          sharePositionOrigin: box == null
+              ? null
+              : box.localToGlobal(Offset.zero) & box.size,
+        ),
+      );
+      if (context.mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('分享失败，请重试'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   void _handleOpenReport(BuildContext context) {
@@ -83,73 +99,18 @@ class CommunityShareSheet extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          // 面板标题行 (5:1374 节点)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: const [
-              Text(
-                '分享帖子至',
-                style: TextStyle(
-                  fontFamily: 'Noto Sans SC',
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF0F172A),
-                ),
-              ),
-              Text(
-                '快喊校园搭子一起来围观',
-                style: TextStyle(
-                  fontFamily: 'Noto Sans SC',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w400,
-                  color: Color(0xFF64748B),
-                ),
-              ),
-            ],
+          const Text(
+            '分享帖子',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 20),
-
-          // 1. 社媒渠道行 (5:1377 节点)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _buildShareChannelBtn(
-                context: context,
-                label: '微信',
-                color: const Color(0xFF07C160),
-                icon: Icons.chat_bubble_rounded,
-                onTap: () => _copyPost(context, platform: '微信'),
-              ),
-              _buildShareChannelBtn(
-                context: context,
-                label: '朋友圈',
-                color: const Color(0xFF10B981),
-                icon: Icons.donut_large_rounded,
-                onTap: () => _copyPost(context, platform: '朋友圈'),
-              ),
-              _buildShareChannelBtn(
-                context: context,
-                label: 'QQ',
-                color: const Color(0xFF0284C7),
-                icon: Icons.forum_rounded,
-                onTap: () => _copyPost(context, platform: 'QQ'),
-              ),
-              _buildShareChannelBtn(
-                context: context,
-                label: 'QQ空间',
-                color: const Color(0xFFF59E0B),
-                icon: Icons.star_rounded,
-                onTap: () => _copyPost(context, platform: 'QQ空间'),
-              ),
-              _buildShareChannelBtn(
-                context: context,
-                label: '微博',
-                color: const Color(0xFFEF4444),
-                icon: Icons.remove_red_eye_rounded,
-                onTap: () => _copyPost(context, platform: '微博'),
-              ),
-            ],
+          Center(
+            child: _buildShareChannelBtn(
+              label: '标题＋链接分享',
+              color: const Color(0xFF2563EB),
+              icon: Icons.share_outlined,
+              onTap: () => _sharePost(context),
+            ),
           ),
           const SizedBox(height: 22),
 
@@ -158,12 +119,12 @@ class CommunityShareSheet extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               _buildActionToolBtn(
-                label: '复制内容',
+                label: '复制链接',
                 icon: Icons.link_rounded,
                 bgColor: const Color(0xFFF1F5F9),
                 iconColor: const Color(0xFF475569),
                 textColor: const Color(0xFF475569),
-                onTap: () => _copyPost(context),
+                onTap: () => _copyLink(context),
               ),
               _buildActionToolBtn(
                 label: '违规举报',
@@ -206,7 +167,6 @@ class CommunityShareSheet extends StatelessWidget {
   }
 
   Widget _buildShareChannelBtn({
-    required BuildContext context,
     required String label,
     required Color color,
     required IconData icon,

@@ -7,10 +7,11 @@
     var REFRESH_MS = 15000;
     var HOME_IDLE_MS = 60000;   // 主控台 60 秒无操作回待机屏
     var TASK_IDLE_MS = 90000;   // 任务流 90 秒无操作回主控台
-    var QR_CONTENT = '绵城码上办 | 微信扫码体验小程序';
+    var QR_CONTENT = (window.location && window.location.origin ? window.location.origin : '') + '/download/';
 
     var app = document.getElementById('app');
     var charts = {};
+    var overviewTimer = null;
 
     /* ==================== 1920×1080 等比缩放 ==================== */
     function fit() {
@@ -23,15 +24,32 @@
     }
 
     function chart(id) {
+        var el = document.getElementById(id);
         if (!charts[id]) {
-            charts[id] = echarts.init(document.getElementById(id));
+            charts[id] = echarts.init(el);
+        }
+        if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+            charts[id].resize({ width: el.clientWidth, height: el.clientHeight });
+        } else {
+            charts[id].resize();
         }
         return charts[id];
     }
 
+    function resizeCharts() {
+        Object.keys(charts).forEach(function (key) {
+            var el = document.getElementById(key);
+            if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+                charts[key].resize({ width: el.clientWidth, height: el.clientHeight });
+            } else {
+                charts[key].resize();
+            }
+        });
+    }
+
     window.addEventListener('resize', function () {
         fit();
-        Object.keys(charts).forEach(function (key) { charts[key].resize(); });
+        resizeCharts();
     });
 
     /* ==================== 工具 ==================== */
@@ -70,6 +88,8 @@
 
     function enterAttract() {
         state = 'attract';
+        clearTimeout(overviewTimer);
+        overviewTimer = null;
         $('attract').classList.add('is-active');
         $('idle-chip').hidden = true;
         closeDrawer();
@@ -78,6 +98,10 @@
 
     function switchView(name) {
         state = name;
+        if (name !== 'data') {
+            clearTimeout(overviewTimer);
+            overviewTimer = null;
+        }
         $('attract').classList.remove('is-active');
         document.querySelectorAll('.view').forEach(function (view) {
             view.classList.toggle('is-active', view.id === 'view-' + name);
@@ -89,9 +113,7 @@
             loadCatalogue();
         } else if (name === 'data') {
             loadOverview();
-            requestAnimationFrame(function () {
-                Object.keys(charts).forEach(function (key) { charts[key].resize(); });
-            });
+            requestAnimationFrame(resizeCharts);
         }
     }
 
@@ -317,36 +339,62 @@
     }
 
     function renderTrend(trend) {
-        chart('chart-trend').setOption({
-            grid: { left: 42, right: 18, top: 34, bottom: 34 },
+        var list = Array.isArray(trend) ? trend : [];
+        var maxVal = 0;
+        list.forEach(function (p) {
+            var s = Number(p && p.submitted) || 0;
+            var c = Number(p && p.completed) || 0;
+            if (s > maxVal) maxVal = s;
+            if (c > maxVal) maxVal = c;
+        });
+        // 当最大值为 0 或 1 时留出顶部空间，避免柱顶直接顶到右上角图例
+        var yMax = maxVal < 4 ? 4 : Math.ceil(maxVal * 1.2);
+        var inst = chart('chart-trend');
+        inst.setOption({
+            grid: { left: 16, right: 16, top: 42, bottom: 10, containLabel: true },
             legend: { data: ['提交申请', '办结工单'], textStyle: { color: '#64748B', fontSize: 13 },
-                itemWidth: 14, itemHeight: 8, top: 0, right: 8 },
+                itemWidth: 14, itemHeight: 8, top: 2, right: 8 },
             tooltip: { trigger: 'axis' },
-            xAxis: { type: 'category', data: trend.map(function (p) { return p.date + '\n' + p.weekday; }),
+            xAxis: { type: 'category', data: list.map(function (p) { return p.date + '\n' + p.weekday; }),
                 axisLine: { lineStyle: { color: '#CBD5E1' } }, axisTick: { show: false },
                 axisLabel: { color: '#64748B', fontSize: 12, lineHeight: 16, interval: 0 } },
-            yAxis: { type: 'value', minInterval: 1,
+            yAxis: { type: 'value', min: 0, max: yMax, minInterval: 1,
                 splitLine: { lineStyle: { color: '#EDF2F7' } },
                 axisLabel: { color: '#64748B', fontSize: 12 } },
             series: [
                 { name: '提交申请', type: 'bar', barWidth: 16,
-                  data: trend.map(function (p) { return p.submitted; }),
+                  data: list.map(function (p) { return p.submitted; }),
                   itemStyle: { borderRadius: [4, 4, 0, 0],
                     color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
                         { offset: 0, color: '#2563EB' }, { offset: 1, color: 'rgba(37,99,235,0.35)' }]) } },
                 { name: '办结工单', type: 'line', smooth: true, symbolSize: 7,
-                  data: trend.map(function (p) { return p.completed; }),
+                  data: list.map(function (p) { return p.completed; }),
                   lineStyle: { color: '#D97706', width: 2.5 }, itemStyle: { color: '#D97706' },
                   areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
                         { offset: 0, color: 'rgba(217,119,6,0.2)' }, { offset: 1, color: 'rgba(217,119,6,0)' }]) } }
             ]
-        });
+        }, true);
+        inst.resize();
     }
 
     function renderHeat(topServices) {
-        var sorted = topServices.slice().reverse();
-        chart('chart-heat').setOption({
-            grid: { left: 150, right: 50, top: 12, bottom: 10 },
+        var sorted = (Array.isArray(topServices) ? topServices : []).slice().reverse();
+        var inst = chart('chart-heat');
+        if (!sorted.length) {
+            inst.clear();
+            inst.setOption({
+                title: {
+                    text: '暂无服务热度数据',
+                    left: 'center',
+                    top: 'middle',
+                    textStyle: { color: '#64748B', fontSize: 16, fontWeight: 500 }
+                }
+            }, true);
+            inst.resize();
+            return;
+        }
+        inst.setOption({
+            grid: { left: 16, right: 48, top: 12, bottom: 10, containLabel: true },
             tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
             xAxis: { type: 'value', minInterval: 1, splitLine: { show: false },
                 axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false } },
@@ -359,7 +407,8 @@
                 itemStyle: { borderRadius: [0, 9, 9, 0],
                   color: new echarts.graphic.LinearGradient(0, 0, 1, 0, [
                         { offset: 0, color: 'rgba(37,99,235,0.3)' }, { offset: 1, color: '#14B8A6' }]) } }]
-        });
+        }, true);
+        inst.resize();
     }
 
     var STATUS_LABEL = { SUBMITTED: '待受理', PROCESSING: '处理中', COMPLETED: '已完成',
@@ -385,6 +434,8 @@
     }
 
     function loadOverview() {
+        clearTimeout(overviewTimer);
+        overviewTimer = null;
         fetchData('/api/public/screen/overview')
             .then(function (data) {
                 renderStats('user-stats', [
@@ -415,9 +466,12 @@
             })
             .catch(function (e) { console.warn('overview 加载失败', e); /* 数据页静默重试 */ })
             .finally(function () {
-                setTimeout(function () {
-                    if (state === 'data') loadOverview();
-                }, REFRESH_MS);
+                clearTimeout(overviewTimer);
+                if (state === 'data') {
+                    overviewTimer = setTimeout(function () {
+                        if (state === 'data') loadOverview();
+                    }, REFRESH_MS);
+                }
             });
     }
 
@@ -666,7 +720,7 @@
                 ? '<div class="drawer-sec"><h4>服务简介</h4><p>' + escapeHtml(item.summary) + '</p></div>' : '') +
             '<div class="drawer-qr">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><line x1="14" y1="14" x2="21" y2="14"/><line x1="14" y1="21" x2="21" y2="21"/><line x1="21" y1="14" x2="21" y2="21"/></svg>' +
-            '<p>本终端仅供查询。微信扫码进入「绵城码上办」小程序，搜索<b>「' + escapeHtml(item.name) +
+            '<p>本终端仅供查询。手机扫码下载「绵城码上办」App，搜索<b>「' + escapeHtml(item.name) +
             '」</b>即可在线提交申请，并可回到本终端凭单号查询办理进度。</p></div>';
         $('guide-mask').hidden = false;
         $('drawer-close').addEventListener('click', closeDrawer);

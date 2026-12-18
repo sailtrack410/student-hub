@@ -140,6 +140,16 @@ class AiQueryBoundaryIntegrationTest {
         assertNull(bindingQuery.lastSemesterCode(908002L));
     }
 
+    @Test
+    void explicitWeekIncludesAllWeekdaysAndUsesTargetWeekParity() {
+        var sem = new ScheduleSemesterEntity(); sem.setUserId(908002L);sem.setSemesterCode("S07-2026");
+        sem.setSemesterName("查询边界测试学期");sem.setFirstMonday(LocalDate.of(2026,10,19));sem.setTotalWeeks(16);semesterMapper.insert(sem);
+        course(908002L,"仅单周课程");
+        assertTrue(assistant.resolveScheduleWeek(908002L,LocalDate.of(2026,10,19)).contextText().contains("仅单周课程"));
+        assertTrue(assistant.resolveScheduleWeek(908002L,LocalDate.of(2026,10,26)).contextText().contains("没有课"));
+        assertTrue(assistant.resolveScheduleWeek(908002L,LocalDate.of(2026,10,19)).contextText().contains("周一"));
+    }
+
     private void course(Long userId, String name) {
         ScheduleCourseEntity c = new ScheduleCourseEntity();
         c.setUserId(userId);

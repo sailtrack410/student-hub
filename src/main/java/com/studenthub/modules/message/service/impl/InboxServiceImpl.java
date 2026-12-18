@@ -40,10 +40,22 @@ public class InboxServiceImpl implements InboxService {
     private static final String TYPE_DIRECT_MESSAGE = "DIRECT_MESSAGE";
     private static final String TYPE_AI_ASSISTANT = "AI_ASSISTANT";
 
+    private final com.studenthub.modules.screen.service.AppAnnouncementService announcements;
+    private final com.studenthub.modules.aichat.service.AiTodoService todos;
     private final NotificationService notificationService;
     private final DirectMessageService directMessageService;
     private final CommunityDirectMessageMapper directMessageMapper;
     private final AiConversationMapper aiConversationMapper;
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public CategorySummaryResponse markAllRead(AuthenticatedUser user) {
+        notificationService.markAllRead(user.userId(), false);
+        notificationService.markAllRead(user.userId(), true);
+        directMessageService.markAllRead(user);
+        announcements.readAll(user.userId());
+        return categorySummary(user);
+    }
 
     @Override
     public PageResult<InboxItemResponse> inbox(AuthenticatedUser user, int pageNum, int pageSize) {
@@ -61,13 +73,14 @@ public class InboxServiceImpl implements InboxService {
 
     @Override
     public CategorySummaryResponse categorySummary(AuthenticatedUser user) {
-        // 公告与 AI 待办暂无已读态，恒为 0；公告上线已读回执后再接入
+        // 待办计数是未完成数，全部已读不会替用户完成待办。
         long processUnread = notificationService.unreadCount(user.userId(), false);
         long communityUnread = notificationService.unreadCount(user.userId(), true);
         long dmUnread = directMessageService.unreadCount(user);
         long interactionUnread = communityUnread + dmUnread;
-        return new CategorySummaryResponse(processUnread, interactionUnread, 0, 0,
-                processUnread + interactionUnread);
+        long announcementUnread = announcements.unread(user.userId());
+        return new CategorySummaryResponse(processUnread, interactionUnread, announcementUnread, todos.pending(user.userId()),
+                processUnread + interactionUnread + announcementUnread);
     }
 
     private void appendNotifications(AuthenticatedUser user, List<InboxItemResponse> out) {
@@ -85,7 +98,7 @@ public class InboxServiceImpl implements InboxService {
     private void appendDirectMessages(AuthenticatedUser user, List<InboxItemResponse> out) {
         Map<Long, Long> unreadByPeer = directMessageMapper.unreadByPeer(user.campusId(), user.userId())
                 .stream().collect(java.util.stream.Collectors.toMap(
-                        row -> ((Number) row.get("senderId")).longValue(), row -> ((Number) row.get("cnt")).longValue()));
+                        CommunityDirectMessageMapper.UnreadByPeer::senderId, CommunityDirectMessageMapper.UnreadByPeer::cnt));
         for (DirectConversationResponse contact : directMessageService.contacts(user)) {
             out.add(new InboxItemResponse("DIRECT_MESSAGE:" + contact.peerId(), TYPE_DIRECT_MESSAGE,
                     contact.peerId(), null, contact.peerName(), contact.avatarUrl(),

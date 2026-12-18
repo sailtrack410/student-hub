@@ -1,0 +1,82 @@
+CREATE TABLE study_exam_snapshot (
+    id BIGINT NOT NULL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    account_key VARCHAR(64) NOT NULL,
+    exam_key VARCHAR(64) NOT NULL,
+    semester_code VARCHAR(64) NOT NULL,
+    semester_name VARCHAR(200),
+    round_code VARCHAR(64) NOT NULL,
+    round_name VARCHAR(200),
+    course_code VARCHAR(100),
+    course_name VARCHAR(500) NOT NULL,
+    exam_date VARCHAR(200),
+    exam_time VARCHAR(200),
+    location VARCHAR(1000),
+    seat_no VARCHAR(100),
+    exam_type VARCHAR(200),
+    starts_at TIMESTAMP NULL,
+    ends_at TIMESTAMP NULL,
+    source_state VARCHAR(32) NOT NULL DEFAULT 'AVAILABLE',
+    seen_token VARCHAR(36) NOT NULL,
+    synced_at TIMESTAMP NOT NULL,
+    CONSTRAINT uk_study_exam UNIQUE (user_id, account_key, exam_key)
+);
+CREATE INDEX idx_study_exam_scope ON study_exam_snapshot(user_id, account_key, semester_code, round_code);
+CREATE TABLE study_plan (
+    id BIGINT NOT NULL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    exam_id BIGINT NOT NULL,
+    request_key VARCHAR(64) NOT NULL,
+    request_hash VARCHAR(64) NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    target_score DECIMAL(5,2),
+    note TEXT,
+    state VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    version INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    CONSTRAINT uk_study_plan_request UNIQUE(user_id, request_key),
+    CONSTRAINT uk_study_plan_exam UNIQUE(user_id, exam_id),
+    CONSTRAINT fk_study_plan_exam FOREIGN KEY(exam_id) REFERENCES study_exam_snapshot(id)
+);
+CREATE INDEX idx_study_plan_user ON study_plan(user_id, state, id);
+CREATE TABLE study_session (
+    id BIGINT NOT NULL PRIMARY KEY,
+    plan_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    request_key VARCHAR(64) NOT NULL,
+    request_hash VARCHAR(64) NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    study_date DATE NOT NULL,
+    start_time TIME NOT NULL,
+    end_time TIME NOT NULL,
+    starts_at TIMESTAMP NOT NULL,
+    ends_at TIMESTAMP NOT NULL,
+    campus_id VARCHAR(64),
+    classroom_semester_code VARCHAR(64),
+    teaching_week INT,
+    sections VARCHAR(100),
+    state VARCHAR(16) NOT NULL DEFAULT 'PLANNED',
+    actual_minutes INT,
+    version INT NOT NULL DEFAULT 0,
+    completed_at TIMESTAMP NULL,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    CONSTRAINT uk_study_session_request UNIQUE(plan_id, request_key),
+    CONSTRAINT fk_study_session_plan FOREIGN KEY(plan_id) REFERENCES study_plan(id)
+);
+CREATE INDEX idx_study_session_user ON study_session(user_id, state, ends_at);
+CREATE TABLE study_review (
+    plan_id BIGINT NOT NULL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    summary TEXT NOT NULL,
+    strengths TEXT,
+    weaknesses TEXT NOT NULL,
+    next_actions TEXT NOT NULL,
+    self_rating INT,
+    end_evidence VARCHAR(32) NOT NULL,
+    version INT NOT NULL DEFAULT 1,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    CONSTRAINT fk_study_review_plan FOREIGN KEY(plan_id) REFERENCES study_plan(id)
+);

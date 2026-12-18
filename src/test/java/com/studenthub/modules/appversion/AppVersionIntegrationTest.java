@@ -11,8 +11,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-import java.nio.charset.StandardCharsets;
-
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,8 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 class AppVersionIntegrationTest {
 
-    /** 最小 ZIP 头 + 任意内容，满足服务端 PK\x03\x04 魔数校验 */
-    private static final byte[] FAKE_APK = buildFakeApk();
+    private static final byte[] SIGNED_APK = ApkFixtures.read("v5");
 
     @Autowired
     private MockMvc mockMvc;
@@ -48,7 +45,7 @@ class AppVersionIntegrationTest {
         mockMvc.perform(post("/api/admin/app-versions/" + v5 + "/package")
                         .param("fileName", "student-hub-1.5.0.apk")
                         .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                        .content(FAKE_APK)
+                        .content(SIGNED_APK)
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.hasPackage").value(true))
@@ -60,7 +57,7 @@ class AppVersionIntegrationTest {
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
                 .andReturn();
-        assertArrayEquals(FAKE_APK, adminDownload.getResponse().getContentAsByteArray());
+        assertArrayEquals(SIGNED_APK, adminDownload.getResponse().getContentAsByteArray());
 
         mockMvc.perform(post("/api/admin/app-versions/" + v5 + "/publish")
                         .header("Authorization", "Bearer " + admin))
@@ -79,7 +76,7 @@ class AppVersionIntegrationTest {
         MvcResult download = mockMvc.perform(get("/api/public/app-version/" + v5 + "/package"))
                 .andExpect(status().isOk())
                 .andReturn();
-        assertArrayEquals(FAKE_APK, download.getResponse().getContentAsByteArray());
+        assertArrayEquals(SIGNED_APK, download.getResponse().getContentAsByteArray());
         JsonNode afterDownload = adminList(admin);
         long downloadCount = findVersion(afterDownload, v5).path("downloadCount").asLong();
         assertTrue(downloadCount >= 1, "下载后 downloadCount 应累加");
@@ -187,15 +184,6 @@ class AppVersionIntegrationTest {
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString())
                 .path("data").path("accessToken").asText();
-    }
-
-    private static byte[] buildFakeApk() {
-        byte[] header = "PK\u0003\u0004".getBytes(StandardCharsets.ISO_8859_1);
-        byte[] payload = "student-hub-badge-release-package".getBytes(StandardCharsets.UTF_8);
-        byte[] bytes = new byte[header.length + payload.length];
-        System.arraycopy(header, 0, bytes, 0, header.length);
-        System.arraycopy(payload, 0, bytes, header.length, payload.length);
-        return bytes;
     }
 
     private record VersionPayload(String platform, String channel, int versionCode, String versionName,

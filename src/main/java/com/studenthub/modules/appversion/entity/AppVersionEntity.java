@@ -30,6 +30,10 @@ public class AppVersionEntity extends BaseEntity {
     private String packageFileName;
     private Long packageSize;
     private String packageSha256;
+    private String packageName;
+    private Integer packageVersionCode;
+    private String packageVersionName;
+    private String packageSignerSha256;
     private String downloadUrl;
     /** DRAFT / PUBLISHED / OFFLINE */
     private String status;

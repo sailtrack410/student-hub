@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AppNotificationController {
 
     private final NotificationService notificationService;
+    private final com.studenthub.modules.notification.service.NotificationTargetService targetService;
     private final CurrentUserProvider currentUserProvider;
 
     @GetMapping
@@ -31,6 +32,12 @@ public class AppNotificationController {
     public Result<PageResult<NotificationResponse>> pageMy(MyNotificationQuery query) {
         Long userId = currentUserProvider.requireCurrentUser().userId();
         return Result.success(notificationService.pageMy(userId, query));
+    }
+
+    @GetMapping("/{notificationId}/target")
+    @Operation(summary = "解析本人通知对应的业务详情", description = "校验通知归属及申请、工单查看权限，不改变已读状态。")
+    public Result<com.studenthub.modules.notification.controller.dto.NotificationTargetResponse> target(@PathVariable Long notificationId) {
+        return Result.success(targetService.resolve(currentUserProvider.requireCurrentUser(), notificationId));
     }
 
     @GetMapping("/unread-count")
@@ -49,7 +56,7 @@ public class AppNotificationController {
     }
 
     @PostMapping("/read-all")
-    @Operation(summary = "全部标记已读", description = "将当前用户所有未读通知标记为已读。", operationId = "markAllNotificationsRead")
+    @Operation(summary = "全部标记已读", description = "按 communityOnly 指定范围标记本人通知已读；true 为社区互动，false 为流程等非社区通知。", operationId = "markAllNotificationsRead")
     public Result<Void> markAllRead(@RequestParam(defaultValue = "false") boolean communityOnly) {
         Long userId = currentUserProvider.requireCurrentUser().userId();
         notificationService.markAllRead(userId, communityOnly);

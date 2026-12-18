@@ -144,7 +144,8 @@ public class AdminWriteAuditAspect {
             return toUpperSnake(operation.operationId());
         }
         String path = request.getRequestURI().substring("/api/admin/".length());
-        return request.getMethod() + "_" + path.replace('/', '_').replace('-', '_').toUpperCase();
+        String action = request.getMethod() + "_" + path.replace('/', '_').replace('-', '_').toUpperCase();
+        return action.length() <= 64 ? action : action.substring(0, 64);
     }
 
     private String resourceTypeOf(String uri) {

@@ -12,6 +12,7 @@ import com.studenthub.modules.rag.config.RagProperties;
 import com.studenthub.modules.rag.controller.dto.RagTestResponse;
 import com.studenthub.modules.rag.entity.*;
 import com.studenthub.modules.rag.mapper.*;
+import com.studenthub.modules.rag.util.KnowledgeBaseIntents;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -49,9 +50,9 @@ public class KnowledgeBaseService {
     public List<KnowledgeBaseEntity> listBases() { requireEnabled(); return baseMapper.selectList(new LambdaQueryWrapper<KnowledgeBaseEntity>().orderByDesc(KnowledgeBaseEntity::getUpdatedAt)); }
     public KnowledgeBaseEntity requireBase(Long id) { requireEnabled(); KnowledgeBaseEntity e=baseMapper.selectById(id); if(e==null) throw new BusinessException(ErrorCode.NOT_FOUND,"知识库不存在"); return e; }
     @Transactional public KnowledgeBaseEntity create(Long operator, com.studenthub.modules.rag.controller.dto.KnowledgeBaseRequest r) { requireEnabled();
-        KnowledgeBaseEntity e=new KnowledgeBaseEntity(); e.setName(r.name().trim()); e.setDescription(r.description()); e.setVisibility(StringUtils.hasText(r.visibility())?r.visibility():"INTERNAL"); e.setEnabled(r.enabled()==null||r.enabled()); e.setChunkSize(r.chunkSize()==null?800:r.chunkSize()); e.setChunkOverlap(r.chunkOverlap()==null?120:r.chunkOverlap()); e.setTopK(r.topK()==null?6:r.topK()); e.setScoreThreshold(r.scoreThreshold()==null?new java.math.BigDecimal("0.30"):r.scoreThreshold()); e.setSystemPrompt(r.systemPrompt()); e.setAssistantEnabled(r.assistantEnabled()==null||r.assistantEnabled()); e.setRagTokenBudget(r.ragTokenBudget()==null?3000:r.ragTokenBudget()); e.setAssistantPriority(r.assistantPriority()==null?0:r.assistantPriority()); e.setDocumentCount(0); e.setChunkCount(0); baseMapper.insert(e); return e;
+        KnowledgeBaseEntity e=new KnowledgeBaseEntity(); e.setCampusId(r.campusId()); e.setName(r.name().trim()); e.setDescription(r.description()); e.setVisibility(StringUtils.hasText(r.visibility())?r.visibility():"INTERNAL"); e.setEnabled(r.enabled()==null||r.enabled()); e.setChunkSize(r.chunkSize()==null?800:r.chunkSize()); e.setChunkOverlap(r.chunkOverlap()==null?120:r.chunkOverlap()); e.setTopK(r.topK()==null?6:r.topK()); e.setScoreThreshold(r.scoreThreshold()==null?new java.math.BigDecimal("0.30"):r.scoreThreshold()); e.setSystemPrompt(r.systemPrompt()); e.setAssistantEnabled(r.assistantEnabled()==null||r.assistantEnabled()); e.setRagTokenBudget(r.ragTokenBudget()==null?3000:r.ragTokenBudget()); e.setAssistantPriority(r.assistantPriority()==null?0:r.assistantPriority()); e.setAssistantIntents(KnowledgeBaseIntents.serialize(r.assistantIntents())); e.setDocumentCount(0); e.setChunkCount(0); baseMapper.insert(e); return e;
     }
-    @Transactional public KnowledgeBaseEntity update(Long id, com.studenthub.modules.rag.controller.dto.KnowledgeBaseRequest r) { KnowledgeBaseEntity e=requireBase(id); e.setName(r.name().trim()); e.setDescription(r.description()); if(StringUtils.hasText(r.visibility()))e.setVisibility(r.visibility()); if(r.enabled()!=null)e.setEnabled(r.enabled()); if(r.chunkSize()!=null)e.setChunkSize(r.chunkSize()); if(r.chunkOverlap()!=null)e.setChunkOverlap(r.chunkOverlap()); if(r.topK()!=null)e.setTopK(r.topK()); if(r.scoreThreshold()!=null)e.setScoreThreshold(r.scoreThreshold()); if(r.assistantEnabled()!=null)e.setAssistantEnabled(r.assistantEnabled()); if(r.ragTokenBudget()!=null)e.setRagTokenBudget(r.ragTokenBudget()); if(r.assistantPriority()!=null)e.setAssistantPriority(r.assistantPriority()); e.setSystemPrompt(r.systemPrompt()); baseMapper.updateById(e); return e; }
+    @Transactional public KnowledgeBaseEntity update(Long id, com.studenthub.modules.rag.controller.dto.KnowledgeBaseRequest r) { KnowledgeBaseEntity e=requireBase(id); e.setCampusId(r.campusId()); e.setName(r.name().trim()); e.setDescription(r.description()); if(StringUtils.hasText(r.visibility()))e.setVisibility(r.visibility()); if(r.enabled()!=null)e.setEnabled(r.enabled()); if(r.chunkSize()!=null)e.setChunkSize(r.chunkSize()); if(r.chunkOverlap()!=null)e.setChunkOverlap(r.chunkOverlap()); if(r.topK()!=null)e.setTopK(r.topK()); if(r.scoreThreshold()!=null)e.setScoreThreshold(r.scoreThreshold()); if(r.assistantEnabled()!=null)e.setAssistantEnabled(r.assistantEnabled()); if(r.ragTokenBudget()!=null)e.setRagTokenBudget(r.ragTokenBudget()); if(r.assistantPriority()!=null)e.setAssistantPriority(r.assistantPriority()); if(r.assistantIntents()!=null)e.setAssistantIntents(KnowledgeBaseIntents.serialize(r.assistantIntents())); e.setSystemPrompt(r.systemPrompt()); baseMapper.updateById(e); if(r.campusId()==null) baseMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<KnowledgeBaseEntity>().eq(KnowledgeBaseEntity::getId,id).set(KnowledgeBaseEntity::getCampusId,null)); return e; }
     @Transactional public void delete(Long id) { requireBase(id); documentMapper.delete(new LambdaQueryWrapper<KnowledgeDocumentEntity>().eq(KnowledgeDocumentEntity::getKnowledgeBaseId,id)); vectorJdbc.update("DELETE FROM ai_knowledge_chunk WHERE knowledge_base_id=?",id); vectorJdbc.update("DELETE FROM ai_knowledge_chunk_stage WHERE knowledge_base_id=?",id); baseMapper.deleteById(id); }
     public List<KnowledgeDocumentEntity> documents(Long baseId) { requireBase(baseId); return documentMapper.selectList(new LambdaQueryWrapper<KnowledgeDocumentEntity>().eq(KnowledgeDocumentEntity::getKnowledgeBaseId,baseId).orderByDesc(KnowledgeDocumentEntity::getCreatedAt)); }
 
@@ -120,18 +121,30 @@ public class KnowledgeBaseService {
     private String trim(String s,int n){return s==null?"":s.length()>n?s.substring(0,n):s;}
 
     /**
-     * AI 助手使用的知识库上下文（V54）：与 visibility 解耦，检索 enabled + assistantEnabled 的库；
-     * 读每个库自己的 topK/scoreThreshold/ragTokenBudget，多库按 assistantPriority 降序合并去重，
+     * AI 助手按意图筛选 enabled + assistantEnabled 的知识库，再按优先级检索、合并并去重；
      * 再按本次 token 预算装包。公开接口仍只允许 visibility=PUBLIC（见 PublicKnowledgeController）。
      */
-    public RagContext assistantContext(String question, int tokenBudget) {
-        if (!properties.isEnabled()) return RagContext.empty();
+    public RagContext assistantContext(String question, int tokenBudget, String routeCode) {
+        return assistantContext(question, tokenBudget, routeCode, null);
+    }
+
+    public RagContext assistantContext(String question, int tokenBudget, String routeCode, Long campusId) {
+        if (!properties.isEnabled() || tokenBudget <= 0) return RagContext.empty();
         List<KnowledgeBaseEntity> bases = baseMapper.selectList(new LambdaQueryWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getEnabled, true)
                 .eq(KnowledgeBaseEntity::getAssistantEnabled, true)
                 .orderByDesc(KnowledgeBaseEntity::getAssistantPriority)
-                .orderByDesc(KnowledgeBaseEntity::getUpdatedAt));
+                .orderByDesc(KnowledgeBaseEntity::getUpdatedAt)).stream()
+                .filter(base -> base.getCampusId() == null || base.getCampusId().equals(campusId))
+                .filter(base -> KnowledgeBaseIntents.matches(base.getAssistantIntents(), routeCode))
+                .toList();
         if (bases.isEmpty()) return RagContext.empty();
+        List<Double> queryVector = null;
+        try {
+            queryVector = embeddingService.embed(question).vector();
+        } catch (Exception exception) {
+            log.warn("知识库查询向量生成失败，本轮降级为纯词法召回: {}", exception.getMessage());
+        }
         List<RagTestResponse.RagHit> merged = new ArrayList<>();
         java.util.Set<Long> seenChunks = new java.util.HashSet<>();
         for (KnowledgeBaseEntity base : bases) {
@@ -139,11 +152,13 @@ public class KnowledgeBaseService {
             int kbBudget = base.getRagTokenBudget() == null ? 3000 : base.getRagTokenBudget();
             java.math.BigDecimal threshold = base.getScoreThreshold() == null
                     ? new java.math.BigDecimal("0.30") : base.getScoreThreshold();
-            List<RagTestResponse.RagHit> hits = retrieve(List.of(base.getId()), question, kbTopK, threshold);
+            List<RagTestResponse.RagHit> hits = retrievalService.retrieve(
+                    List.of(base.getId()), question, queryVector, kbTopK, threshold);
+            int baseUsed = 0;
             for (RagTestResponse.RagHit hit : hits) {
-                if (seenChunks.add(hit.chunkId())) {
-                    merged.add(hit);
-                }
+                int cost = com.studenthub.common.util.TokenEstimator.estimate(hit.content(), 1.5) + 64;
+                if (baseUsed + cost > Math.max(0, kbBudget)) continue;
+                if (seenChunks.add(hit.chunkId())) { merged.add(hit); baseUsed += cost; }
             }
             // 每库最多贡献 kbBudget 内的候选，避免单库挤占全部预算；最终仍按总预算再裁
             if (merged.size() > 200) break;
@@ -157,9 +172,7 @@ public class KnowledgeBaseService {
                     + (hit.page() == null ? "" : "，第" + hit.page() + "页")
                     + (hit.titlePath() == null || hit.titlePath().isBlank() ? "" : "，" + hit.titlePath()) + "]";
             int cost = com.studenthub.common.util.TokenEstimator.estimate(header + hit.content(), 1.5) + 8;
-            if (used + cost > tokenBudget && !packed.isEmpty()) {
-                break;
-            }
+            if (used + cost > tokenBudget) continue;
             packed.add(hit);
             used += cost;
             if (used >= tokenBudget) break;

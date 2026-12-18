@@ -17,13 +17,13 @@ void main() {
   test('URI 解析三种帖子形态', () {
     expect(
       CommunityDeepLinkService.postIdFromUri(
-        Uri.parse('https://sailtrack.cn/c/HTOPUVso'),
+        Uri.parse('https://mycc.sailtrack.cn/c/HTOPUVso'),
       ),
       'HTOPUVso',
     );
     expect(
       CommunityDeepLinkService.postIdFromUri(
-        Uri.parse('https://sailtrack.cn/c/12345'),
+        Uri.parse('https://mycc.sailtrack.cn/c/12345'),
       ),
       '12345',
     );
@@ -52,6 +52,13 @@ void main() {
       ),
       isNull,
     );
+    // sailtrack.cn 根域是博客，分享短链只认 mycc 子域
+    expect(
+      CommunityDeepLinkService.postIdFromUri(
+        Uri.parse('https://sailtrack.cn/c/HTOPUVso'),
+      ),
+      isNull,
+    );
     expect(
       CommunityDeepLinkService.postIdFromUri(Uri.parse('studenthub://q/abc')),
       isNull,
@@ -62,7 +69,7 @@ void main() {
     final base = fixtures.post('9');
     expect(
       CommunityApi.shareLinkOf(base),
-      'https://sailtrack.cn/c/9',
+      'https://mycc.sailtrack.cn/c/9',
       reason: '无 slug 回退数字 id',
     );
     final withSlug = CommunityPost(
@@ -78,7 +85,7 @@ void main() {
     );
     expect(
       CommunityApi.shareLinkOf(withSlug),
-      'https://sailtrack.cn/c/HTOPUVso',
+      'https://mycc.sailtrack.cn/c/HTOPUVso',
       reason: '有 slug 用 slug',
     );
   });
@@ -97,7 +104,7 @@ void main() {
       sessionRevision: () => 1,
       isReady: () => ready,
     );
-    final uri = Uri.parse('https://sailtrack.cn/c/ABC234xy');
+    final uri = Uri.parse('https://mycc.sailtrack.cn/c/ABC234xy');
     await router.receive(uri);
     account = 'viewer';
     await router.resume();

@@ -9,7 +9,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record CategorySummaryResponse(
         @Schema(description = "流程办理通知未读数（非社区类站内通知）") long processNoticeUnread,
         @Schema(description = "互动消息未读数（社区通知 + 私信）") long interactionUnread,
-        @Schema(description = "公告未读数（公告暂无已读态，恒为 0）") long announcementUnread,
-        @Schema(description = "AI 待办数（待办功能未上线，恒为 0）") long aiTodoCount,
+        @Schema(description = "当前已发布APP公告未读数") long announcementUnread,
+        @Schema(description = "AI待办未完成数，不计入未读消息总数") long aiTodoCount,
         @Schema(description = "未读总数") long totalUnread) {
 }

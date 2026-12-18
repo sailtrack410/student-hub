@@ -18,6 +18,7 @@ import com.studenthub.modules.aichat.entity.AiDefaultModelEntity;
 import com.studenthub.modules.aichat.entity.AiModelEntity;
 import com.studenthub.modules.aichat.entity.AiProviderEntity;
 import com.studenthub.modules.aichat.enums.AiModelType;
+import com.studenthub.modules.aichat.enums.AiModelCapabilities;
 import com.studenthub.modules.aichat.mapper.AiDefaultModelMapper;
 import com.studenthub.modules.aichat.mapper.AiModelMapper;
 import com.studenthub.modules.aichat.mapper.AiProviderMapper;
@@ -238,6 +239,9 @@ public class AiProviderAdminServiceImpl implements AiProviderAdminService {
                 }
             }
             model.setCapabilities(caps != null ? caps : guessCapabilities(modelId));
+            if (item.modelTypes() != null) {
+                AiModelCapabilities.assign(model, item.modelTypes());
+            }
             model.setEnabled(true);
             modelMapper.insert(model);
             existing.add(modelId);
@@ -254,11 +258,11 @@ public class AiProviderAdminServiceImpl implements AiProviderAdminService {
     @Override
     public List<AiModelResponse> listModels(String keyword, String modelType) {        List<AiModelEntity> models = modelMapper.selectList(new LambdaQueryWrapper<AiModelEntity>()
                 .like(StringUtils.hasText(keyword), AiModelEntity::getProviderModelId, keyword)
-                .eq(StringUtils.hasText(modelType), AiModelEntity::getModelType, modelType)
                 .orderByAsc(AiModelEntity::getProviderId)
                 .orderByAsc(AiModelEntity::getProviderModelId));
         Map<Long, String> providerNames = providerNameMap();
         return models.stream()
+                .filter(model -> !StringUtils.hasText(modelType) || AiModelCapabilities.supports(model, modelType))
                 .map(model -> AiModelResponse.from(model,
                         providerNames.getOrDefault(model.getProviderId(), "未知供应商")))
                 .toList();
@@ -274,8 +278,13 @@ public class AiProviderAdminServiceImpl implements AiProviderAdminService {
         if (request.enabled() != null) {
             model.setEnabled(request.enabled());
         }
-        if (StringUtils.hasText(request.modelType())) {
-            model.setModelType(request.modelType());
+        List<String> selected = request.modelTypes() != null ? request.modelTypes()
+                : StringUtils.hasText(request.modelType()) ? List.of(request.modelType()) : null;
+        if (selected != null) {
+            if (AiModelCapabilities.supports(model, "EMBEDDING") && !selected.contains("EMBEDDING")) {
+                assertEmbeddingLockAllowsModelRemoval(modelId);
+            }
+            AiModelCapabilities.assign(model, selected);
         }
         if (request.contextWindowTokens() != null) {
             model.setContextWindowTokens(request.contextWindowTokens());
@@ -284,6 +293,12 @@ public class AiProviderAdminServiceImpl implements AiProviderAdminService {
             model.setMaxOutputTokens(request.maxOutputTokens());
         }
         modelMapper.updateById(model);
+        if (selected != null) {
+            List<AiDefaultModelEntity> stale = defaultModelMapper.selectList(new LambdaQueryWrapper<AiDefaultModelEntity>()
+                            .eq(AiDefaultModelEntity::getModelId, modelId)).stream()
+                    .filter(def -> !AiModelCapabilities.supports(model, def.getTypeCode())).toList();
+            if (!stale.isEmpty()) defaultModelMapper.deleteByIds(stale.stream().map(AiDefaultModelEntity::getId).toList());
+        }
         aiConfigService.refreshRuntime();
         log.info("AI 模型已更新, modelId={}, operatorId={}", modelId, operatorId);
         return AiModelResponse.from(model,
@@ -342,6 +357,9 @@ public class AiProviderAdminServiceImpl implements AiProviderAdminService {
             }
         } else {
             AiModelEntity model = requireModel(request.modelId());
+            if (!AiModelCapabilities.supports(model, typeCode)) {
+                throw new BusinessException(ErrorCode.INVALID_PARAMETER, "该模型未启用此功能：" + typeName(typeCode));
+            }
             if (existing == null) {
                 AiDefaultModelEntity def = new AiDefaultModelEntity();
                 def.setTypeCode(typeCode);

@@ -851,14 +851,18 @@ public class CommunityServiceImpl implements CommunityService {
                 result.add(new CommunityContentBlockResponse("IMAGE", null, block.fileId(),
                         position == null ? null : urls.get(position),
                         position == null ? null : thumbnails.get(position)));
-            } else if ("TEXT".equalsIgnoreCase(block.type())) {
-                result.add(new CommunityContentBlockResponse("TEXT", block.text(), null, null, null));
+            } else if ("TEXT".equalsIgnoreCase(block.type()) || "MARKDOWN".equalsIgnoreCase(block.type())) {
+                result.add(new CommunityContentBlockResponse(block.type().toUpperCase(), block.text(), null, null, null));
+            } else if ("ATTACHMENT".equalsIgnoreCase(block.type()) && block.url() != null
+                    && block.url().matches("^https?://.+")) {
+                result.add(new CommunityContentBlockResponse("ATTACHMENT", block.text(), null, block.url(), null));
             }
         }
         return result;
     }
 
-    private record ArticleBlock(String type, String text, Long fileId) {
+    private record ArticleBlock(String type, String text, Long fileId, String url) {
+        private ArticleBlock(String type, String text, Long fileId) { this(type, text, fileId, null); }
     }
 
     private record ArticleContent(List<ArticleBlock> blocks, String plainText, List<Long> imageIds) {

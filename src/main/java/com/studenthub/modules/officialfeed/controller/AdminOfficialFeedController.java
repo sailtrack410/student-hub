@@ -107,6 +107,13 @@ public class AdminOfficialFeedController {
         return Result.success(officialFeedService.previewArticle(articleId));
     }
 
+    @PostMapping("/articles/{articleId}/refresh")
+    @Operation(summary = "重新抓取正文与附件", description = "覆盖导入内容；已发布文章原位更新，不重复发帖。失败保留已发布原文。",
+            operationId = "refreshOfficialFeedArticle")
+    public Result<AdminOfficialFeedPreviewResponse> refresh(@PathVariable Long articleId) {
+        return Result.success(officialFeedService.refreshArticle(articleId));
+    }
+
     @PutMapping("/articles/{articleId}")
     @Operation(summary = "编辑导入文章", description = "可改标题、正文文本与封面；图片块保留。已发布文章不可编辑。",
             operationId = "updateOfficialFeedArticle")

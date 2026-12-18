@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../api/api_client.dart';
+import 'message_state_events.dart';
 import '../models/community_models.dart';
 
 /// 社区私信 WebSocket 客户端。
@@ -169,16 +170,20 @@ class CommunitySocket {
       final data = decoded['data'];
       if (type == null) {
         final message = DirectMessage.fromJson(decoded);
-        if (message.id.isNotEmpty && !_messages.isClosed)
+        if (message.id.isNotEmpty && !_messages.isClosed) {
           _messages.add(message);
+        }
         return;
       }
       if (data is! Map<String, dynamic>) return;
       switch (type) {
+        case 'UNREAD_CHANGED':
+          MessageStateEvents.changed();
         case 'MESSAGE':
           final message = DirectMessage.fromJson(data);
-          if (message.id.isNotEmpty && !_messages.isClosed)
+          if (message.id.isNotEmpty && !_messages.isClosed) {
             _messages.add(message);
+          }
         case 'TYPING':
           if (!_typing.isClosed) {
             _typing.add(
@@ -216,9 +221,7 @@ class CommunitySocket {
             if (event.notificationId.isNotEmpty) {
               _seenNotificationIds.add(event.notificationId);
               if (_seenNotificationIds.length > _maxSeenNotifications) {
-                _seenNotificationIds.remove(
-                  _seenNotificationIds.first,
-                );
+                _seenNotificationIds.remove(_seenNotificationIds.first);
               }
             }
             _notifications.add(event);

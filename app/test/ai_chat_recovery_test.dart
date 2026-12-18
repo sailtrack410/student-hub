@@ -7,6 +7,7 @@ import 'package:smartcampus_app/api/ai_api.dart';
 import 'package:smartcampus_app/pages/assistant/ai_assistant_page.dart';
 import 'package:smartcampus_app/pages/schedule/grade_query_page.dart';
 import 'package:smartcampus_app/services/ai_chat_gateway.dart';
+import 'package:smartcampus_app/services/ai_chat_controller.dart';
 
 class _Gateway extends AiChatGateway {
   int created = 0;
@@ -129,6 +130,59 @@ Finder _inputButton(String label) => find.byWidgetPredicate(
 );
 
 void main() {
+  test(
+    'completed stream preserves server message and original action index',
+    () async {
+      final gateway = _Gateway()
+        ..streamFactory = () => Stream.value(
+          const AiDone({
+            'messageId': '9988',
+            'content': '已查询',
+            'actions': [
+              {'type': 'UNKNOWN', 'label': '不可用'},
+              {'type': 'GRADES', 'label': '查看成绩'},
+            ],
+          }),
+        );
+      final controller = AiChatController(gateway);
+      await controller.submit(AiChatRequest('成绩', '成绩', []));
+      final answer = controller.messages.last;
+      expect(answer.serverMessageId, '9988');
+      expect(answer.actionButtons!.single.sourceIndex, 1);
+      expect(answer.actionButtons!.single.kind, AiActionKind.grades);
+      controller.dispose();
+    },
+  );
+
+  testWidgets('AI renders each delta before the stream completes', (
+    tester,
+  ) async {
+    final controller = StreamController<AiStreamEvent>();
+    final gateway = _Gateway()..streamFactory = () => controller.stream;
+    await _open(tester, gateway);
+    await tester.enterText(find.byType(TextField), '流式展示验证');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await _flush(tester);
+
+    controller.add(const AiDelta('第一段文字'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('第一段文字'), findsOneWidget);
+    expect(find.textContaining('第二段文字'), findsNothing);
+    expect(controller.isClosed, isFalse);
+
+    controller.add(const AiDelta('，第二段文字'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('第一段文字，第二段文字'), findsOneWidget);
+    expect(controller.isClosed, isFalse);
+    expect(gateway.sent, 0);
+
+    controller.add(const AiDone({'content': '第一段文字，第二段文字'}));
+    await tester.runAsync(controller.close);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('第一段文字，第二段文字'), findsOneWidget);
+    expect(gateway.sent, 0);
+  });
+
   testWidgets('AI dual failure offers retry without fabricated personal data', (
     tester,
   ) async {

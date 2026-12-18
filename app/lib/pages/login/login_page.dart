@@ -28,13 +28,14 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
+  static const _localTestBuild = bool.fromEnvironment('LOCAL_TEST');
   bool _agreed = false; // 协议勾选状态：默认不勾选，登录前必须主动同意
   bool _isLoading = false;
   String? _errorMessage;
 
   final QqAuthService _qqAuthService = QqAuthService();
 
-  // 开发/测试兜底表单控制器（仅 debug 构建的开发者入口使用）
+  // 开发及独立本地测试包使用；账号仍由后端校验。
   final TextEditingController _usernameController = TextEditingController(
     text: 'student01',
   );
@@ -181,9 +182,9 @@ class _LoginPageState extends State<LoginPage> {
 
   /// 开发者/测试模式弹层（保留兜底登录，不破坏画布极简设计）。
   ///
-  /// 仅 debug 构建可用：release 构建不展示入口，直接调用也会被拦截。
+  /// Debug 或显式 LOCAL_TEST 构建可用，正式构建不展示入口。
   void _openDevLoginDialog() {
-    if (!kDebugMode) return;
+    if (!kDebugMode && !_localTestBuild) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -435,6 +436,13 @@ class _LoginPageState extends State<LoginPage> {
                             Wrap(
                               alignment: WrapAlignment.center,
                               children: [
+                                if (_localTestBuild)
+                                  TextButton(
+                                    onPressed: _isLoading
+                                        ? null
+                                        : _openDevLoginDialog,
+                                    child: const Text('账号登录'),
+                                  ),
                                 TextButton(
                                   onPressed: _isLoading ? null : _openRegister,
                                   child: const Text('注册账号'),

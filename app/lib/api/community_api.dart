@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/community_models.dart';
 import '../services/community_feed_cache.dart';
 import '../services/session_store.dart';
+import '../services/message_state_events.dart';
 import 'location_api.dart';
 import 'api_client.dart';
 
@@ -425,6 +426,7 @@ class CommunityApi {
         '/api/app/community/messages/read?withUserId=$withUserId',
         body: messageIds.isEmpty ? {} : {'messageIds': messageIds},
       );
+      MessageStateEvents.changed();
     } catch (_) {}
   }
 
@@ -946,11 +948,18 @@ class CommunityApi {
   }
 
   /// 分享短链：外层域名 URL（App Links 跳 App）+ 兜底 scheme
-  static const shareWebBase = 'https://sailtrack.cn/c/';
+  static const shareWebBase = 'https://mycc.sailtrack.cn/c/';
   static const shareScheme = 'studenthub';
 
-  static String shareLinkOf(CommunityPost post) =>
-      '$shareWebBase${post.shareSlug ?? post.id}';
+  static String shareLinkOf(CommunityPost post) {
+    final slug = post.shareSlug?.trim();
+    return '$shareWebBase${slug == null || slug.isEmpty ? post.id : slug}';
+  }
+
+  static String shareTextOf(CommunityPost post) => [
+    if (post.title.trim().isNotEmpty) post.title.trim(),
+    shareLinkOf(post),
+  ].join('\n');
 
   /// 发布帖子 (POST /api/app/community/posts)
   Future<Map<String, dynamic>?> createPostRaw({

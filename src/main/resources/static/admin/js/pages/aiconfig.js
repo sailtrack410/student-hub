@@ -21,6 +21,15 @@
         return TYPE_LABEL[value] || value || '-';
     }
 
+    function modelTypes(model) {
+        if (Array.isArray(model.modelTypes) && model.modelTypes.length) return model.modelTypes.slice();
+        var types = [model.modelType || 'CHAT'];
+        if (String(model.capabilities || '').split(',').indexOf('vision') >= 0 && types.indexOf('VISION') < 0) types.push('VISION');
+        return types;
+    }
+
+    function hasModelType(model, type) { return modelTypes(model).indexOf(type) >= 0; }
+
     // 上下文策略默认值：与后端 AiConfig 默认值保持一致；后端未返回新字段时前端兜底
     var CONTEXT_DEFAULTS = {
         maxContextTokens: 60000,
@@ -107,12 +116,12 @@
             '        <div class="ax-table-wrap">',
             '          <table class="ax-table">',
             '            <colgroup><col style="width:27%"><col style="width:10%"><col style="width:16%"><col style="width:13%"><col style="width:13%"><col style="width:8%"><col style="width:13%"></colgroup>',
-            '            <thead><tr><th>模型 ID</th><th>类型</th><th>能力</th><th>上下文</th><th>最大输出</th><th>启用</th><th class="r">操作</th></tr></thead>',
+            '            <thead><tr><th>模型 ID</th><th>功能</th><th>能力</th><th>上下文</th><th>最大输出</th><th>启用</th><th class="r">操作</th></tr></thead>',
             '            <tbody>',
             '              <tr v-if="!providerModels.length"><td colspan="7" class="ax-empty">还没有模型，点击「获取模型」从供应商拉取或手动添加</td></tr>',
             '              <tr v-for="m in providerModels" :key="m.modelId">',
             '                <td><b class="ax-mono" :title="m.providerModelId">{{ m.providerModelId }}</b><span class="ax-sub">ID {{ m.modelId }}</span></td>',
-            '                <td><span class="ax-tag" :class="typeClass(m.modelType)">{{ typeLabel(m.modelType) }}</span></td>',
+            '                <td><span v-for="type in modelTypes(m)" :key="type" class="ax-tag" :class="typeClass(type)">{{ typeLabel(type) }}</span></td>',
             '                <td class="ax-muted">{{ capsLabel(m.capabilities) }}</td>',
             '                <td class="ax-num">{{ fmtTokens(m.contextWindowTokens) }}</td>',
             '                <td class="ax-num">{{ fmtTokens(m.maxOutputTokens) }}</td>',
@@ -198,15 +207,9 @@
             '      <div class="ph"><b>手动添加模型</b><span class="sp"></span><span class="x" @click="manualVisible = false">✕</span></div>',
             '      <div class="fld"><label>模型 ID <em>*</em></label><div class="pin"><input v-model.trim="manualModelId" placeholder="如 deepseek-ai/DeepSeek-V4" @input="guessManualType" /></div></div>',
             '      <div style="font-size:12px;color:#9B9B9B;margin-top:-8px">类型按模型 ID 自动推断（可手动调整），支持多选</div>',
-            '      <div class="fld"><label>类型（可多选）</label>',
-            '        <div style="display:flex;flex-wrap:wrap;gap:8px">',
-            '          <label v-for="t in typeOptions" :key="t.value" style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#3A3A3C;cursor:pointer">',
-            '            <span class="chk" @click.prevent="toggleManualType(t.value)">',
-            '              <span class="bx" :class="{ off: manualTypes.indexOf(t.value) < 0 }">',
-            '                <svg v-if="manualTypes.indexOf(t.value) >= 0" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M1.5 5.5l2.5 2.5 4.5-5"/></svg>',
-            '              </span></span>{{ t.label }}',
-            '          </label>',
-            '        </div></div>',
+            '      <div class="fld"><label>模型功能</label><el-checkbox-group v-model="manualTypes" aria-label="模型功能">',
+            '        <el-checkbox v-for="t in typeOptions" :key="t.value" :value="t.value">{{ t.label }}</el-checkbox>',
+            '      </el-checkbox-group></div>',
             '      <div class="pbtn"><span class="sp"></span><button class="c ghost" @click="manualVisible = false">取消</button>',
             '        <button class="c blue" :disabled="saving" @click="saveManual">{{ saving ? "添加中…" : "添加" }}</button></div>',
             '    </div>',
@@ -230,8 +233,8 @@
             '                <svg v-if="selectedRemote.indexOf(m.id) >= 0" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M1.5 5.5l2.5 2.5 4.5-5"/></svg>',
             '              </span></span>',
             '            <b style="flex:1;font-size:13px;font-weight:500;color:#1D1D1F">{{ m.id }}</b>',
-            '            <div class="pin" style="width:130px"><select :value="remoteType[m.id] || \'CHAT\'" @change="function (e) { remoteType[m.id] = e.target.value }" style="width:100%">',
-            '              <option v-for="t in typeOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></div>',
+            '            <el-select v-model="remoteType[m.id]" multiple :aria-label="m.id + \' 模型功能\'" style="width:260px">',
+            '              <el-option v-for="t in typeOptions" :key="t.value" :value="t.value" :label="t.label" /></el-select>',
             '          </div>',
             '          <div v-if="!filteredRemote.length" style="text-align:center;color:#9B9B9B;padding:24px 0">没有匹配的模型</div>',
             '        </div>',
@@ -279,11 +282,8 @@
             function guessManualType() {
                 var id = (manualModelId.value || '').toLowerCase();
                 if (!id) return;
-                var types = ['CHAT'];
-                if (/vl|vision|image|4v|-v-/.test(id)) types.push('VISION');
-                if (/asr|whisper|tts|audio|speech|voice/.test(id)) types.push('ASR');
-                if (/embedding|embed|bge-|m3e/.test(id)) { manualTypes.value = ['EMBEDDING']; return; }
-                manualTypes.value = types;
+                var type = inferTypeFromId(id);
+                manualTypes.value = type === 'VISION' ? ['CHAT', 'VISION'] : [type];
             }
             function inferTypeFromId(id) {
                 var s = String(id || '').toLowerCase();
@@ -294,20 +294,8 @@
                 if (/vl|vision|image|4v|ocr/.test(s)) return 'VISION';
                 return 'CHAT';
             }
-            function toggleManualType(v) {
-                var i = manualTypes.value.indexOf(v);
-                if (i >= 0) {
-                    if (manualTypes.value.length > 1) manualTypes.value.splice(i, 1); // 至少保留一个
-                } else {
-                    manualTypes.value.push(v);
-                }
-            }
-            // 勾选类型 → 后端 capabilities 标签（主类型推断也在后端按 capabilities 生成）
-            function capOf(typeValue) {
-                return { CHAT: 'stream', VISION: 'vision', ASR: 'audio', EMBEDDING: 'embedding' }[typeValue] || 'stream';
-            }
             // capabilities 逗号串 → 中文标签列表
-            var CAP_TEXT = { stream: '流式', vision: '视觉', audio: '语音', tools: '工具', structured: '结构化', reasoning: '推理', embedding: '向量' };
+            var CAP_TEXT = { chat: '语言', asr: '转写', tts: '合成', rerank: '精排', stream: '流式', vision: '视觉', audio: '语音', tools: '工具', structured: '结构化', reasoning: '推理', embedding: '向量' };
             function capLabels(caps) {
                 if (!caps) return '';
                 return caps.split(',').map(function (c) { return CAP_TEXT[c.trim()] || c.trim(); }).join(' · ');
@@ -356,8 +344,7 @@
             var providerTypeStats = Vue.computed(function () {
                 var counts = {};
                 providerModels.value.forEach(function (m) {
-                    var type = m.modelType || 'CHAT';
-                    counts[type] = (counts[type] || 0) + 1;
+                    modelTypes(m).forEach(function (type) { counts[type] = (counts[type] || 0) + 1; });
                 });
                 var max = 1;
                 PROVIDER_CAP_TYPES.forEach(function (t) { max = Math.max(max, counts[t.value] || 0); });
@@ -583,7 +570,7 @@
                         .then(function (ids) {
                             var list = ids || [];
                             remoteModels.value = list.map(function (id) { return { id: id }; });
-                            list.forEach(function (id) { remoteType[id] = inferTypeFromId(id); });
+                            list.forEach(function (id) { remoteType[id] = [inferTypeFromId(id)]; });
                             remoteLoaded.value = true;
                         })
                         .catch(function (error) {
@@ -603,9 +590,13 @@
                     El.ElMessage.warning('请填写模型 ID');
                     return;
                 }
+                if (!manualTypes.value.length) {
+                    El.ElMessage.warning('请选择至少一个模型功能');
+                    return;
+                }
                 saving.value = true;
                 api.post('/api/admin/ai/providers/' + current.value.providerId + '/models/import',
-                        { models: [{ providerModelId: manualModelId.value, capabilities: manualTypes.value.map(capOf) }] })
+                        { models: [{ providerModelId: manualModelId.value, modelTypes: manualTypes.value }] })
                     .then(function (added) {
                         if (added > 0) {
                             El.ElMessage.success('已添加');
@@ -634,9 +625,13 @@
             }
 
             function importRemote() {
+                if (selectedRemote.value.some(function (id) { return !remoteType[id] || !remoteType[id].length; })) {
+                    El.ElMessage.warning('请选择至少一个模型功能');
+                    return;
+                }
                 importing.value = true;
                 var models = selectedRemote.value.map(function (id) {
-                    return { providerModelId: id, modelType: remoteType[id] || 'CHAT' };
+                    return { providerModelId: id, modelTypes: remoteType[id] || ['CHAT'] };
                 });
                 api.post('/api/admin/ai/providers/' + current.value.providerId + '/models/import', { models: models })
                     .then(function (added) {
@@ -689,7 +684,7 @@
                 editVisible: editVisible, editId: editId, editForm: editForm,
                 providerTemplates: providerTemplates, applyTemplate: applyTemplate, providerIconUrl: providerIconUrl,
                 manualVisible: manualVisible, manualModelId: manualModelId, manualTypes: manualTypes,
-                guessManualType: guessManualType, toggleManualType: toggleManualType,
+                guessManualType: guessManualType,
                 fetchVisible: fetchVisible, fetching: fetching, remoteLoaded: remoteLoaded,
                 remoteModels: remoteModels, remoteKeyword: remoteKeyword,
                 selectedRemote: selectedRemote, remoteType: remoteType, importing: importing,
@@ -699,7 +694,7 @@
                 removeProvider: removeProvider, addCommand: addCommand, saveManual: saveManual,
                 toggleRemote: toggleRemote, selectAllRemote: selectAllRemote, importRemote: importRemote,
                 toggleModel: toggleModel, removeModel: removeModel,
-                typeOptions: TYPE_OPTIONS, typeLabel: typeLabel, capLabels: capLabels,
+                typeOptions: TYPE_OPTIONS, typeLabel: typeLabel, modelTypes: modelTypes, capLabels: capLabels,
                 fmt: api.fmtDateTime,
                 PlusIcon: ElementPlusIconsVue.Plus
             };
@@ -736,14 +731,14 @@
             '    <div class="ax-table-wrap">',
             '      <table class="ax-table">',
             '        <colgroup><col style="width:30%"><col style="width:15%"><col style="width:10%"><col style="width:15%"><col style="width:15%"><col style="width:7%"><col style="width:8%"></colgroup>',
-            '        <thead><tr><th>模型</th><th>供应商</th><th>类型</th><th>上下文窗口</th><th>最大输出</th><th>启用</th><th class="r">操作</th></tr></thead>',
+            '        <thead><tr><th>模型</th><th>供应商</th><th>功能</th><th>上下文窗口</th><th>最大输出</th><th>启用</th><th class="r">操作</th></tr></thead>',
             '        <tbody>',
             '          <tr v-if="!rows.length && !loading"><td colspan="7" class="ax-empty">暂无模型，先在「模型配置」中获取或手动添加</td></tr>',
             '          <tr v-if="loading"><td colspan="7" class="ax-empty">加载中…</td></tr>',
             '          <tr v-for="row in rows" :key="row.modelId">',
             '            <td><b class="ax-mono">{{ row.providerModelId }}</b><span class="ax-sub">ID {{ row.modelId }}</span></td>',
             '            <td><span class="ax-provider-tag">{{ row.providerName }}</span></td>',
-            '            <td><span class="ax-tag" :class="typeClass(row.modelType)">{{ typeLabel(row.modelType) }}</span></td>',
+            '            <td><span v-for="type in modelTypes(row)" :key="type" class="ax-tag" :class="typeClass(type)">{{ typeLabel(type) }}</span></td>',
             '            <td class="ax-num">{{ fmtTokens(row.contextWindowTokens) }}</td>',
             '            <td class="ax-num">{{ fmtTokens(row.maxOutputTokens) }}</td>',
             '            <td><span class="switch" :class="{ off: !row.enabled }" @click="toggle(row, !row.enabled)"><i></i></span></td>',
@@ -783,19 +778,21 @@
             '  <div class="pmask" :class="{ show: editVisible }" @click.self="editVisible = false">',
             '    <div class="pcard w440">',
             '      <div class="ph"><b>编辑模型</b><span class="no">{{ editForm.providerModelId }}</span><span class="sp"></span><span class="x" @click="editVisible = false">✕</span></div>',
-            '      <div class="fld"><label>模型类型</label><div class="pin"><select v-model="editForm.modelType" style="width:100%"><option v-for="t in typeOptions" :key="t.value" :value="t.value">{{ t.label }}</option></select></div></div>',
+            '      <div class="fld"><label>模型功能</label><el-checkbox-group v-model="editForm.modelTypes" aria-label="模型功能">',
+            '        <el-checkbox v-for="t in typeOptions" :key="t.value" :value="t.value">{{ t.label }}</el-checkbox>',
+            '      </el-checkbox-group></div>',
             '      <div class="fld"><label>启用</label><div style="display:flex;align-items:center;gap:12px;height:40px">',
             '        <span class="switch" :class="{ off: !editForm.enabled }" @click="editForm.enabled = !editForm.enabled"><i></i></span>',
             '        <span style="font-size:13px;color:#3A3A3C">{{ editForm.enabled ? "启用" : "停用" }}</span>',
             '      </div></div>',
-            '      <template v-if="editForm.modelType === \'CHAT\'">',
+            '      <template v-if="editForm.modelTypes.indexOf(\'CHAT\') >= 0">',
             '        <div class="frow">',
             '          <div class="fld"><label>上下文窗口 tokens</label><div class="pin"><input type="number" min="1" step="1000" v-model.number="editForm.contextWindowTokens" placeholder="如 128000" /></div></div>',
             '          <div class="fld"><label>最大输出 tokens</label><div class="pin"><input type="number" min="1" step="256" v-model.number="editForm.maxOutputTokens" placeholder="如 2048" /></div></div>',
             '        </div>',
             '        <div style="font-size:12px;color:#9B9B9B">上下文窗口留空时使用全局「最大上下文 tokens」兜底；最大输出留空时使用全局默认值。</div>',
             '      </template>',
-            '      <div v-else style="font-size:12px;color:#9B9B9B">仅语言模型（CHAT）需要配置上下文窗口与最大输出；改为其他类型后保存会清空这两项。</div>',
+            '      <div v-else style="font-size:12px;color:#9B9B9B">语言模型功能支持配置上下文窗口与最大输出。</div>',
             '      <div class="pbtn"><span class="sp"></span><button class="c ghost" @click="editVisible = false">取消</button>',
             '        <button class="c blue" :disabled="saving" @click="saveEdit">{{ saving ? "保存中…" : "保存" }}</button></div>',
             '    </div>',
@@ -814,14 +811,14 @@
             var saving = Vue.ref(false);
             var editVisible = Vue.ref(false);
             var loadSeq = 0;
-            var editForm = Vue.reactive({ modelId: null, providerModelId: '', modelType: 'CHAT', enabled: true,
+            var editForm = Vue.reactive({ modelId: null, providerModelId: '', modelTypes: ['CHAT'], enabled: true,
                 contextWindowTokens: null, maxOutputTokens: null });
 
             var enabledCount = Vue.computed(function () {
                 return rows.value.filter(function (r) { return r.enabled; }).length;
             });
             var chatCount = Vue.computed(function () {
-                return rows.value.filter(function (r) { return r.modelType === 'CHAT'; }).length;
+                return rows.value.filter(function (r) { return hasModelType(r, 'CHAT'); }).length;
             });
             var providerCount = Vue.computed(function () {
                 var seen = {};
@@ -832,7 +829,7 @@
             function typeClass(type) { return TYPE_TONE[type] || 'chat'; }
             var modelTypeStats = Vue.computed(function () {
                 var counts = {};
-                rows.value.forEach(function (row) { counts[row.modelType || 'CHAT'] = (counts[row.modelType || 'CHAT'] || 0) + 1; });
+                rows.value.forEach(function (row) { modelTypes(row).forEach(function (type) { counts[type] = (counts[type] || 0) + 1; }); });
                 var total = Math.max(1, rows.value.length);
                 return TYPE_OPTIONS.map(function (t) {
                     var count = counts[t.value] || 0;
@@ -907,7 +904,7 @@
             function openEdit(model) {
                 editForm.modelId = model.modelId;
                 editForm.providerModelId = model.providerModelId || '';
-                editForm.modelType = model.modelType || 'CHAT';
+                editForm.modelTypes = modelTypes(model);
                 editForm.enabled = !!model.enabled;
                 editForm.contextWindowTokens = model.contextWindowTokens == null ? null : model.contextWindowTokens;
                 editForm.maxOutputTokens = model.maxOutputTokens == null ? null : model.maxOutputTokens;
@@ -915,7 +912,11 @@
             }
 
             function saveEdit() {
-                var isChat = editForm.modelType === 'CHAT';
+                if (!editForm.modelTypes.length) {
+                    El.ElMessage.warning('请选择至少一个模型功能');
+                    return;
+                }
+                var isChat = editForm.modelTypes.indexOf('CHAT') >= 0;
                 var contextWindow = isChat && !blank(editForm.contextWindowTokens) ? Number(editForm.contextWindowTokens) : null;
                 var maxOutput = isChat && !blank(editForm.maxOutputTokens) ? Number(editForm.maxOutputTokens) : null;
                 if (contextWindow !== null && (!isFinite(contextWindow) || Math.floor(contextWindow) !== contextWindow || contextWindow < 1)) {
@@ -933,7 +934,7 @@
                 saving.value = true;
                 api.put('/api/admin/ai/models/' + editForm.modelId, {
                     enabled: editForm.enabled,
-                    modelType: editForm.modelType,
+                    modelTypes: editForm.modelTypes.slice(),
                     contextWindowTokens: contextWindow,
                     maxOutputTokens: maxOutput
                 }).then(function () {
@@ -956,7 +957,7 @@
                 resetFilters: resetFilters, typeClass: typeClass, fmtTokens: fmtTokens,
                 modelTypeStats: modelTypeStats, supplierStats: supplierStats,
                 load: load, toggle: toggle, remove: remove, openEdit: openEdit, saveEdit: saveEdit,
-                typeOptions: TYPE_OPTIONS, typeLabel: typeLabel,
+                typeOptions: TYPE_OPTIONS, typeLabel: typeLabel, modelTypes: modelTypes,
                 SearchIcon: ElementPlusIconsVue.Search,
                 RefreshIcon: ElementPlusIconsVue.Refresh
             };
@@ -1060,7 +1061,7 @@
             function defTone(def) { return DEFAULT_TONE[def.typeCode] || 'chat'; }
             function defInitial(def) { return String(def.typeName || def.typeCode || '?').slice(0, 1); }
             function modelsFor(def) {
-                return enabledModels.value.filter(function (m) { return m.modelType === def.typeCode; });
+                return enabledModels.value.filter(function (m) { return hasModelType(m, def.typeCode); });
             }
             function changeDefault(def, event) { setDefault(def, event.target.value || null); }
             function clearDefault(def) { setDefault(def, null); }

@@ -1,16 +1,16 @@
 # 社区分享部署
 
-App 分享地址为 `https://sailtrack.cn/c/{slug}`。后端公开网页承接和 Android 关联文件，登录后的帖子内容仍通过原有鉴权接口取得。
+App 分享地址为 `https://mycc.sailtrack.cn/c/{slug}`。后端公开网页承接和 Android 关联文件，登录后的帖子内容仍通过原有鉴权接口取得。
 
 ## 部署
 
 1. 发布包含 `static/share/index.html` 和 `static/.well-known/assetlinks.json` 的后端。
-2. 在 **sailtrack.cn 现有 HTTPS server** 内引入 `share-links.locations.conf`，将 `student_hub_backend` 指向对应后端。该文件只包含 location，保留现有站点配置。
+2. 在 **mycc.sailtrack.cn 现有 HTTPS server** 内引入 `share-links.locations.conf`，将 `student_hub_backend` 指向对应后端。该文件只包含 location，保留现有站点配置。
 3. 执行 `nginx -t` 后重载。确认下列请求直接返回成功，关联文件使用 JSON 类型，不跳转到登录页或其他域名。
 
 ```sh
-curl -f https://sailtrack.cn/.well-known/assetlinks.json
-curl -f https://sailtrack.cn/c/有效分享码
+curl -f https://mycc.sailtrack.cn/.well-known/assetlinks.json
+curl -f https://mycc.sailtrack.cn/c/有效分享码
 ```
 
 关联文件的包名为 `com.studenthub.app`。证书 SHA-256 来自本机现有正式签名 APK，通过 Android SDK `apksigner verify --print-certs app-release.apk` 提取：
@@ -31,7 +31,15 @@ CE:16:D1:0D:02:BE:E4:A4:71:2B:4B:D6:67:2E:AB:39:78:CA:33:55:D4:29:2D:E8:E1:10:AB
 ```sh
 adb shell pm verify-app-links --re-verify com.studenthub.app
 adb shell pm get-app-links com.studenthub.app
-adb shell am start -W -a android.intent.action.VIEW -d 'https://sailtrack.cn/c/有效分享码'
+adb shell am start -W -a android.intent.action.VIEW -d 'https://mycc.sailtrack.cn/c/有效分享码'
 ```
 
 回退部署时移除新增的三个 location 并恢复上一份后端包，再执行 `nginx -t` 和重载。
+
+## 当前线上静态落地页
+
+线上 `/c/` 由 OpenResty 的独立静态目录承接。更新后端 JAR 不会更新该文件。
+将 `src/main/resources/static/share/index.html` 同步到
+`/opt/1panel/www/sites/mycc.sailtrack.cn/index/c/index.html`，先备份原文件，再原子替换。
+下载入口固定使用 `https://mycc.sailtrack.cn/download/`，不硬编码某个版本 APK。
+App 的“复制链接”只复制 HTTPS 短链，“标题＋链接分享”使用系统分享面板，不包含正文。

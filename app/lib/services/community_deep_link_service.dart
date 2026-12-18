@@ -197,7 +197,7 @@ class CommunityDeepLinkService {
         uri.pathSegments.length == 1) {
       target = uri.pathSegments.single;
     } else if (uri.scheme == 'https' &&
-        uri.host == 'sailtrack.cn' &&
+        uri.host == 'mycc.sailtrack.cn' &&
         uri.pathSegments.length == 2 &&
         uri.pathSegments.first == 'c' &&
         !uri.hasPort &&

@@ -10,16 +10,17 @@
 
     window.AdminPages.OfficialFeedPage = {
         name: 'OfficialFeedPage',
+        components: { 'md-view': window.AdminUI.mdView },
         template: [
             '<div class="pgw" style="display:flex;flex-direction:column;gap:16px;flex:1;min-height:0">',
             '  <div class="page-h"><div><h1>官方通知</h1><div class="sub">抓取学校官网通知，以官方账号发布到「校园通知」分区；支持单篇 URL 导入、预览、编辑、定时与版权确认</div></div>',
             '    <div class="r"><button class="btn2" @click="reload">刷新</button><button class="btn2" @click="openImport">导入单篇</button><button class="c blue" :disabled="syncingAll" @click="syncAll">{{ syncingAll ? "同步中…" : "同步全部" }}</button></div></div>',
 
             // 来源
-            '  <div class="lcard">',
+            '  <div class="lcard" style="flex:none">',
             '    <div class="cap">抓取来源<span class="cnt" v-if="sources.length">共 {{ sources.length }} 个</span>',
             '      <button class="c blue" style="margin-left:auto" @click="openCreate">新增来源</button></div>',
-            '    <div class="tblw"><table class="pk">',
+            '    <div class="tblw" style="max-height:36vh;overflow:auto"><table class="pk">',
             '      <thead><tr><th style="width:110px">名称</th><th>列表页</th><th style="width:100px">发布分区</th><th style="width:130px">发布主体</th><th style="width:100px">单次上限</th><th style="width:150px">最近同步</th><th style="width:180px">状态</th><th style="width:150px" class="r">操作</th></tr></thead>',
             '      <tbody>',
             '        <tr v-if="!sources.length && !loading"><td colspan="8" style="text-align:center;color:var(--tk-muted);padding:48px 0">暂无抓取来源</td></tr>',
@@ -61,6 +62,7 @@
             '            <div v-if="a.status === \'SCHEDULED\' && a.scheduledAt" style="font-size:10px;color:var(--tk-text3);margin-top:2px">{{ fmt(a.scheduledAt) }}</div></td>',
             '          <td style="color:var(--tk-text3)">{{ fmt(a.fetchedAt) }}</td>',
             '          <td class="r"><span class="op" @click="openPreview(a)">预览/编辑</span>',
+            '            · <span class="op" @click="refreshArticle(a)">重新抓取</span>',
             '            <template v-if="a.status === \'DRAFT\' || a.status === \'SCHEDULED\'"> · <span class="op" style="color:var(--tk-ok)" @click="publish(a)">发布</span></template>',
             '            <template v-if="a.status === \'FAILED\'"> · <span class="op" style="color:var(--tk-warn)" @click="retry(a)">重试</span></template>',
             '            <template v-if="a.postId"> · <a :href="\'#/community-posts\'" style="color:var(--tk-info)">帖子</a></template>',
@@ -114,13 +116,23 @@
             '          <template v-if="preview.retryCount"> · 已重试 {{ preview.retryCount }} 次</template></div>',
             '        <div class="l2" v-if="preview.errorMessage" style="color:var(--tk-bad)">失败原因：{{ preview.errorMessage }}</div></div>',
             '      <div class="fld"><label>标题 <em>*</em></label><div class="pin"><input v-model="editForm.title" maxlength="255" /></div></div>',
-            '      <div class="fld"><label>正文（纯文本，图片块保持不变）</label><textarea class="pta" v-model="editForm.plainText" rows="8" maxlength="20000"></textarea></div>',
+            '      <div class="fld"><label>正文预览 · 附件 {{ previewAttachments.length }} 个</label>',
+            '        <div class="official-article-preview" style="max-height:50vh;overflow:auto;line-height:1.75;border:1px solid var(--tk-stroke);border-radius:8px;padding:16px">',
+            '          <div v-for="(b, index) in preview.blocks" :key="index" style="margin-bottom:14px">',
+            '            <md-view v-if="b.type === \'MARKDOWN\'" :source="b.text || \'\'" />',
+            '            <div v-else-if="b.type === \'TEXT\'" style="white-space:pre-wrap">{{ b.text }}</div>',
+            '            <img v-else-if="b.type === \'IMAGE\'" :src="b.url" style="max-width:100%;height:auto" />',
+            '            <a v-else-if="b.type === \'ATTACHMENT\' && safeLink(b.url)" :href="b.url" target="_blank" rel="noopener noreferrer" style="display:block;overflow-wrap:anywhere;color:var(--tk-info)">📎 {{ b.text || \'附件\' }}</a>',
+            '          </div>',
+            '        </div>',
+            '      </div>',
+            '      <details v-if="preview.status !== \'PUBLISHED\'"><summary>编辑正文（替换文本排版，保留图片与附件）</summary><textarea class="pta" v-model="editForm.plainText" rows="8" maxlength="100000"></textarea></details>',
             '      <div class="fld" v-if="previewCover"><label>封面</label><img :src="previewCover" style="width:160px;height:90px;object-fit:cover;border-radius:8px;border:1px solid var(--tk-stroke)" /></div>',
             '      <div class="fld" v-if="previewImages.length"><label>图片块（共 {{ previewImages.length }} 张）</label>',
             '        <div style="display:flex;gap:8px;flex-wrap:wrap"><img v-for="u in previewImages" :key="u" :src="u" style="width:90px;height:90px;object-fit:cover;border-radius:8px;border:1px solid var(--tk-stroke);cursor:zoom-in" @click="zoom = u" /></div></div>',
             '      <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:6px">',
             '        <div style="flex:1;min-width:200px"><div style="font-size:12px;color:var(--tk-muted);margin-bottom:6px">定时发布时间（可选）</div><input class="os-input" type="datetime-local" v-model="editForm.scheduledAt" style="width:100%" /></div>',
-            '        <button class="c" :disabled="saving" @click="saveDraft">{{ saving ? "保存中…" : "保存编辑" }}</button>',
+            '        <button class="c" :disabled="saving || preview.status === \'PUBLISHED\'" @click="saveDraft">{{ saving ? "保存中…" : "保存编辑" }}</button>',
             '        <button class="c" :disabled="!preview || preview.copyrightConfirmed" @click="confirmCopyright">{{ preview && preview.copyrightConfirmed ? "版权已确认" : "确认版权" }}</button>',
             '        <button class="c blue" :disabled="preview.status === \'PUBLISHED\'" @click="publishPreview">立即发布</button>',
             '        <button class="c" :disabled="preview.status === \'PUBLISHED\' || !editForm.scheduledAt" @click="schedulePreview">定时发布</button>',
@@ -171,6 +183,10 @@
                     .filter(function (b) { return b.type === 'IMAGE' && b.url; })
                     .map(function (b) { return b.url; });
             });
+            var previewAttachments = Vue.computed(function () {
+                return preview.value ? (preview.value.blocks || []).filter(function (b) { return b.type === 'ATTACHMENT'; }) : [];
+            });
+            function safeLink(url) { return /^https?:\/\//i.test(url || ''); }
             var previewCover = Vue.computed(function () {
                 return preview.value && preview.value.coverUrl ? preview.value.coverUrl : '';
             });
@@ -307,7 +323,7 @@
                 saving.value = true;
                 api.put('/api/admin/official-feed/articles/' + preview.value.id, {
                     title: editForm.title.trim(),
-                    plainText: editForm.plainText,
+                    plainText: editForm.plainText === preview.value.plainText ? null : editForm.plainText,
                     coverUrl: preview.value.coverUrl || null
                 }).then(function (data) {
                     El.ElMessage.success('已保存');
@@ -369,6 +385,20 @@
                     .catch(function (error) { El.ElMessage.error(error.message); });
             }
 
+            function refreshArticle(article) {
+                El.ElMessageBox.confirm('重新抓取将覆盖该记录的正文和附件；已发布帖子会原位更新。', '重新抓取', {
+                    type: 'warning', confirmButtonText: '重新抓取', cancelButtonText: '取消'
+                }).then(function () {
+                    return api.post('/api/admin/official-feed/articles/' + article.id + '/refresh');
+                }).then(function (data) {
+                    if (data.errorMessage) El.ElMessage.error(data.errorMessage);
+                    else El.ElMessage.success('已重新抓取');
+                    fillPreview(data);
+                    previewVisible.value = true;
+                    reload();
+                }).catch(function (e) { if (e !== 'cancel') El.ElMessage.error(e.message || String(e)); });
+            }
+
             function describe(result) {
                 return '发现 ' + result.discovered + ' 篇，发布 ' + result.published + '，跳过 '
                     + result.skipped + '，失败 ' + result.failed;
@@ -422,7 +452,7 @@
                 importVisible: importVisible, importForm: importForm, importing: importing,
                 openImport: openImport, submitImport: submitImport,
                 previewVisible: previewVisible, preview: preview, editForm: editForm, saving: saving,
-                previewImages: previewImages, previewCover: previewCover, zoom: zoom,
+                previewImages: previewImages, previewAttachments: previewAttachments, safeLink: safeLink, previewCover: previewCover, zoom: zoom, refreshArticle: refreshArticle,
                 openPreview: openPreview, saveDraft: saveDraft, confirmCopyright: confirmCopyright,
                 publishPreview: publishPreview, schedulePreview: schedulePreview, publish: publish, retry: retry,
                 statusText: statusText, statusTone: statusTone, fmt: fmt

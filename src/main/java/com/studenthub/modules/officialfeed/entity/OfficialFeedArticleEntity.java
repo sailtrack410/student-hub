@@ -1,6 +1,8 @@
 package com.studenthub.modules.officialfeed.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.studenthub.common.persistence.BaseEntity;
@@ -36,6 +38,7 @@ public class OfficialFeedArticleEntity extends BaseEntity {
     private String postType;
     private Integer imageCount;
     private String status;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String errorMessage;
     private LocalDateTime fetchedAt;
     /** 图文块 JSON（与社区文章 contentBlocks 同格式；V71） */
@@ -49,6 +52,7 @@ public class OfficialFeedArticleEntity extends BaseEntity {
     /** 版权确认（V71）：未确认不允许发布 */
     private Boolean copyrightConfirmed;
     /** 定时发布时间（V71） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime scheduledAt;
     /** 重试次数（V71） */
     private Integer retryCount;

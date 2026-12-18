@@ -23,5 +23,6 @@ public record AppVersionResponse(
         String status,
         LocalDateTime publishedAt,
         Long downloadCount,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt,
+        AppPackageMetadata packageMetadata) {
 }

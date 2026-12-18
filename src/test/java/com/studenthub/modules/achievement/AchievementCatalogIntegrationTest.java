@@ -3,10 +3,6 @@ package com.studenthub.modules.achievement;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.studenthub.modules.achievement.entity.AchievementBadgeEntity;
-import com.studenthub.modules.achievement.entity.UserAchievementBadgeEntity;
-import com.studenthub.modules.achievement.mapper.AchievementBadgeMapper;
-import com.studenthub.modules.achievement.mapper.UserAchievementBadgeMapper;
 import com.studenthub.modules.identity.entity.UserEntity;
 import com.studenthub.modules.identity.mapper.UserMapper;
 import org.junit.jupiter.api.Test;
@@ -18,15 +14,15 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -42,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@Transactional
 class AchievementCatalogIntegrationTest {
 
     private static final byte[] ONE_PIXEL_PNG = Base64.getDecoder().decode(
@@ -53,10 +50,6 @@ class AchievementCatalogIntegrationTest {
     private ObjectMapper objectMapper;
     @Autowired
     private UserMapper userMapper;
-    @Autowired
-    private AchievementBadgeMapper badgeMapper;
-    @Autowired
-    private UserAchievementBadgeMapper userBadgeMapper;
 
     @Test
     void catalogHotUpdateStateWearAndIconUpload() throws Exception {
@@ -133,53 +126,36 @@ class AchievementCatalogIntegrationTest {
         mockMvc.perform(post("/api/app/achievements/wear")
                         .header("Authorization", "Bearer " + requester)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"badgeCode\":\"COMMUNITY_FIRST_POST\",\"action\":\"WEAR\"}"))
+                        .content("{\"badgeCode\":\"TEST_BADGE_FIX\",\"action\":\"WEAR\"}"))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/app/achievements/wear")
                         .header("Authorization", "Bearer " + requester)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"badgeCode\":\"COMMUNITY_FIRST_POST\",\"action\":\"WEAR_ALL\"}"))
+                        .content("{\"badgeCode\":\"TEST_BADGE_FIX\",\"action\":\"WEAR_ALL\"}"))
                 .andExpect(status().isBadRequest());
 
         UserEntity requesterUser = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>()
                 .eq(UserEntity::getUsername, "requester"));
-        Long requesterId = requesterUser.getId();
-        // evaluate 已为每枚启用勋章建过进度行，这里改为解锁已有行（无行时插入）
-        UserAchievementBadgeEntity record = userBadgeMapper.selectOne(
-                new LambdaQueryWrapper<UserAchievementBadgeEntity>()
-                        .eq(UserAchievementBadgeEntity::getUserId, requesterId)
-                        .eq(UserAchievementBadgeEntity::getBadgeCode, "COMMUNITY_FIRST_POST"));
-        if (record == null) {
-            record = new UserAchievementBadgeEntity();
-            record.setUserId(requesterId);
-            record.setBadgeCode("COMMUNITY_FIRST_POST");
-            record.setCurrentProgress(1);
-            record.setUnlockedAt(LocalDateTime.now());
-            record.setNotified(true);
-            userBadgeMapper.insert(record);
-        } else {
-            UserAchievementBadgeEntity unlock = new UserAchievementBadgeEntity();
-            unlock.setId(record.getId());
-            unlock.setCurrentProgress(1);
-            unlock.setUnlockedAt(LocalDateTime.now());
-            unlock.setNotified(true);
-            unlock.setVersion(record.getVersion());
-            userBadgeMapper.updateById(unlock);
-        }
+        // 使用本用例新建的勋章，社区测试可能已经让同一用户达到首帖条件。
+        mockMvc.perform(post("/api/admin/achievements/grants")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "userId", requesterUser.getId(), "badgeCode", "TEST_BADGE_FIX"))))
+                .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/app/achievements/wear")
                         .header("Authorization", "Bearer " + requester)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"badgeCode\":\"COMMUNITY_FIRST_POST\",\"action\":\"WEAR\"}"))
+                        .content("{\"badgeCode\":\"TEST_BADGE_FIX\",\"action\":\"WEAR\"}"))
                 .andExpect(status().isOk());
         JsonNode wornState = getData("/api/app/achievements/state", requester);
-        assertEquals("COMMUNITY_FIRST_POST", wornState.path("wornBadgeCode").asText());
-        assertTrue(containsCode(wornState.path("activated"), "COMMUNITY_FIRST_POST"),
+        assertEquals("TEST_BADGE_FIX", wornState.path("wornBadgeCode").asText());
+        assertTrue(containsCode(wornState.path("activated"), "TEST_BADGE_FIX"),
                 "新解锁的勋章应出现在激活列表");
 
         // 7. 停用勋章 → 佩戴态被清空
-        long communityBadgeId = findBadgeId("COMMUNITY_FIRST_POST");
-        mockMvc.perform(post("/api/admin/achievements/badges/" + communityBadgeId + "/status")
+        mockMvc.perform(post("/api/admin/achievements/badges/" + badgeId + "/status")
                         .param("enabled", "false")
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk());
@@ -198,15 +174,14 @@ class AchievementCatalogIntegrationTest {
         assertEquals(afterDisable.path("catalogVersion").asText(), legacy.path("catalogVersion").asText());
         assertEquals(19, legacy.path("badges").size(), "停用后旧接口只返回启用勋章");
 
-        // 清理：恢复启用、删除测试勋章与测试解锁记录
-        mockMvc.perform(post("/api/admin/achievements/badges/" + communityBadgeId + "/status")
+        // 验证重新启用和删除，测试记录随事务回滚。
+        mockMvc.perform(post("/api/admin/achievements/badges/" + badgeId + "/status")
                         .param("enabled", "true")
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk());
         mockMvc.perform(delete("/api/admin/achievements/badges/" + badgeId)
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk());
-        userBadgeMapper.deleteById(record.getId());
     }
 
     private long createBadge(String adminToken) throws Exception {
@@ -221,7 +196,7 @@ class AchievementCatalogIntegrationTest {
                                   "rarity": "RARE",
                                   "description": "集成测试专用，用后即删",
                                   "metricCode": "POST_COUNT",
-                                  "metricThreshold": 1,
+                                  "metricThreshold": 1000000,
                                   "rewardExp": 10,
                                   "sortOrder": 99
                                 }
@@ -231,13 +206,6 @@ class AchievementCatalogIntegrationTest {
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString())
                 .path("data").path("id").asLong();
-    }
-
-    private long findBadgeId(String badgeCode) {
-        AchievementBadgeEntity badge = badgeMapper.selectOne(new LambdaQueryWrapper<AchievementBadgeEntity>()
-                .eq(AchievementBadgeEntity::getBadgeCode, badgeCode));
-        assertNotNull(badge, "勋章不存在：" + badgeCode);
-        return badge.getId();
     }
 
     private boolean containsCode(JsonNode array, String badgeCode) {

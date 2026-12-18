@@ -3,6 +3,7 @@ package com.studenthub.modules.aichat;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.studenthub.exception.BusinessException;
 import com.studenthub.modules.aichat.controller.dto.AiDefaultModelSetRequest;
+import com.studenthub.modules.aichat.controller.dto.AiModelUpdateRequest;
 import com.studenthub.modules.aichat.entity.AiDefaultModelEntity;
 import com.studenthub.modules.aichat.entity.AiModelEntity;
 import com.studenthub.modules.aichat.entity.AiProviderEntity;
@@ -125,5 +126,20 @@ class AiProviderAdminServiceImplEmbeddingLockTest {
         model.setModelType("EMBEDDING");
         model.setEnabled(true);
         return model;
+    }
+
+    @Test
+    void removingEmbeddingFunctionKeepsExistingVectorModelLocked() {
+        AiModelEntity current = model(1L, "BAAI/bge-m3");
+        AiDefaultModelEntity existing = new AiDefaultModelEntity();
+        existing.setModelId(1L);
+        existing.setTypeCode("EMBEDDING");
+        when(modelMapper.selectById(1L)).thenReturn(current);
+        when(embeddingModelLockService.current())
+                .thenReturn(new AiEmbeddingModelLockService.LockState(true, "BAAI/bge-m3", 4, LOCK_MESSAGE));
+        when(defaultModelMapper.selectOne(any())).thenReturn(existing);
+        assertThrows(BusinessException.class, () -> service.updateModel(1L, 1L,
+                new AiModelUpdateRequest(true, null, null, null, List.of("CHAT", "VISION"))));
+        verify(modelMapper, never()).updateById(any(AiModelEntity.class));
     }
 }

@@ -51,6 +51,15 @@ public class AiAssistantDataServiceImpl implements AiAssistantDataService {
 
     @Override
     public AiAssistantResolved resolveSchedule(Long userId, LocalDate date, Integer dayOfWeek) {
+        return resolveSchedule(userId, date, dayOfWeek, false);
+    }
+
+    @Override
+    public AiAssistantResolved resolveScheduleWeek(Long userId, LocalDate anchor) {
+        return resolveSchedule(userId, anchor, null, true);
+    }
+
+    private AiAssistantResolved resolveSchedule(Long userId, LocalDate date, Integer dayOfWeek, boolean wholeWeek) {
         String lastSemesterCode = jwBindingQuery.lastSemesterCode(userId);
         ScheduleQuery.Snapshot snapshot = scheduleQuery.forUser(userId);
         List<ScheduleQuery.Course> courses = snapshot.courses();
@@ -139,7 +148,11 @@ public class AiAssistantDataServiceImpl implements AiAssistantDataService {
         if (date != null) {
             week = SemesterCalendar.weekOf(date, firstMonday);
             weekScoped = true;
-            targetDays.add(date.getDayOfWeek().getValue());
+            if (wholeWeek) {
+                for (int d = 1; d <= 7; d++) targetDays.add(d);
+            } else {
+                targetDays.add(date.getDayOfWeek().getValue());
+            }
             scopeText = date.getMonthValue() + "月" + date.getDayOfMonth() + "日（"
                     + "周" + "一二三四五六日".charAt(date.getDayOfWeek().getValue() - 1) + "·第" + week + "周）";
         } else {
@@ -157,6 +170,10 @@ public class AiAssistantDataServiceImpl implements AiAssistantDataService {
             }
         }
 
+        if (wholeWeek && date != null) {
+            LocalDate monday = date.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+            scopeText = monday + " 至 " + monday.plusDays(6) + "（第" + week + "周）";
+        }
         List<ScheduleQuery.Course> matched = current.stream()
                 .filter(course -> {
                     // 周次未定位（学期锚点缺失且日期无法换算）时退回只看周几
@@ -279,10 +296,30 @@ public class AiAssistantDataServiceImpl implements AiAssistantDataService {
         if (item == null) {
             return AiAssistantResolved.of("该服务暂不可用。", List.of());
         }
-        return AiAssistantResolved.of("用户想办理的服务：" + nullTo(item.itemName())
-                        + "（服务项编码 " + itemCode + "，id=" + item.id() + "）。",
+        StringBuilder context = new StringBuilder("当前校区服务指南（校区ID：" + item.campusId()
+                + "，服务编码：" + itemCode + "，最后更新：" + item.updatedAt() + "）\n");
+        context.append("服务：").append(item.itemName()).append("\n");
+        context.append("简介：").append(known(item.summary())).append("\n");
+        context.append("办理说明：").append(known(item.description())).append("\n");
+        context.append("条件与步骤：").append(known(item.guideContent())).append("\n");
+        context.append("材料清单：").append(known(item.materialList())).append("\n");
+        context.append("常见问题与失败反馈：").append(known(item.faq())).append("\n");
+        context.append("申请表单字段：").append(known(item.formSchema())).append("\n");
+        context.append("承诺时限（小时）：").append(item.slaHours() == null ? "未配置" : item.slaHours()).append("\n");
+        context.append("仅依据本校区上述配置说明条件、材料、步骤。未配置字段明确告知待确认；"
+                + "不得把承诺时限说成预约时间，不得编造收费、资格、下载文件或部门承诺。\n");
+        String text = context.toString();
+        var source = new com.studenthub.modules.aichat.controller.dto.AiSourceResponse(
+                "服务指南：" + item.itemName(), null, "校区" + item.campusId() + "/" + itemCode,
+                1.0, text.length() > 1000 ? text.substring(0, 1000) : text);
+        return new AiAssistantResolved(text,
                 List.of(new AiActionResponse("SERVICE_APPLY", "去" + nullTo(item.itemName()),
-                        itemCode, item.id(), "/pages/service/apply?itemId=" + item.id())));
+                        itemCode, item.id(), "/pages/service/apply?itemId=" + item.id())), List.of(source));
+    }
+
+    private static String known(String value) {
+        if (value == null || value.isBlank() || value.equals("[]")) return "未配置，请到服务详情确认或咨询管理部门";
+        return value.length() > 10000 ? value.substring(0, 10000) + "（内容截断，以服务详情为准）" : value;
     }
 
     @Override
@@ -303,7 +340,8 @@ public class AiAssistantDataServiceImpl implements AiAssistantDataService {
     }
 
     private static String describeCourse(ScheduleQuery.Course course) {
-        return "- " + course.courseName()
+        return "- 周" + "一二三四五六日".charAt(course.dayOfWeek() - 1) + " " + course.courseName()
+                + "｜时间:" + nullTo(course.timeRange())
                 + "｜老师:" + nullTo(course.teacher())
                 + "｜地点:" + nullTo(course.location())
                 + "｜第" + course.startSection() + "-" + course.endSection() + "节"

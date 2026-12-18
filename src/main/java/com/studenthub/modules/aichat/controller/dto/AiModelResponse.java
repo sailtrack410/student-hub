@@ -1,7 +1,9 @@
 package com.studenthub.modules.aichat.controller.dto;
 
 import com.studenthub.modules.aichat.entity.AiModelEntity;
+import com.studenthub.modules.aichat.enums.AiModelCapabilities;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
 @Schema(description = "管理端 AI 模型")
 public record AiModelResponse(
@@ -13,12 +15,13 @@ public record AiModelResponse(
         @Schema(description = "是否启用") boolean enabled,
         @Schema(description = "能力标签，逗号分隔", nullable = true) String capabilities,
         @Schema(description = "CHAT 上下文窗口（tokens）", nullable = true) Integer contextWindowTokens,
-        @Schema(description = "CHAT 最大输出（tokens）", nullable = true) Integer maxOutputTokens) {
+        @Schema(description = "CHAT 最大输出（tokens）", nullable = true) Integer maxOutputTokens,
+        @Schema(description = "模型功能（多选）") List<String> modelTypes) {
 
     public static AiModelResponse from(AiModelEntity entity, String providerName) {
         return new AiModelResponse(entity.getId(), entity.getProviderId(), providerName,
                 entity.getProviderModelId(), entity.getModelType(),
                 Boolean.TRUE.equals(entity.getEnabled()), entity.getCapabilities(),
-                entity.getContextWindowTokens(), entity.getMaxOutputTokens());
+                entity.getContextWindowTokens(), entity.getMaxOutputTokens(), AiModelCapabilities.typesOf(entity));
     }
 }

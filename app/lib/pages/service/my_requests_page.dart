@@ -1,26 +1,39 @@
 import 'package:flutter/material.dart';
 
 import '../../api/api_client.dart';
+import '../../api/pdm_api.dart';
+import '../../api/study_api.dart';
 import '../../api/service_request_api.dart';
+import '../../models/pdm_models.dart';
 import '../../models/service_request_models.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_status_panel.dart';
+import '../pdm/pdm_connection_page.dart';
+import '../study/study_todos_body.dart';
+import '../pdm/pdm_todo_list_page.dart';
 import 'work_order_detail_page.dart';
 
-/// APP-我的申请：真实分页列表 + 状态筛选 + 详情跳转。
+/// APP-我的申请与待办：真实分页列表 + 状态筛选 + PDM 成长待办 Tab + 详情跳转。
 ///
-/// 数据来源 `GET /api/app/service-requests`；列表不再使用任何演示卡片。
+/// 数据来源 `GET /api/app/service-requests` 及 `GET /api/app/pdm/todos`。
 class MyRequestsPage extends StatefulWidget {
   final int initialFilterIndex;
+  final bool initialShowPdmTodos;
+  final bool initialShowStudyTodos;
+  final PdmTasks? initialPdmTasks;
   final Future<Map<String, dynamic>?> Function({
     int pageNum,
     int pageSize,
     String? status,
-  })? requestsLoader;
+  })?
+  requestsLoader;
 
   const MyRequestsPage({
     super.key,
     this.initialFilterIndex = 0,
+    this.initialShowPdmTodos = false,
+    this.initialShowStudyTodos = false,
+    this.initialPdmTasks,
     this.requestsLoader,
   });
 
@@ -48,6 +61,16 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
   bool _error = false;
   int _loadGeneration = 0;
 
+  // PDM 成长待办 Tab 状态
+  late bool _showPdmTodos;
+  late bool _showStudyTodos;
+  int _studyTotal = 0;
+  PdmTasks _pdmTasks = const PdmTasks();
+  bool _pdmLoading = false;
+  bool _pdmLoadedOnce = false;
+  String? _pdmErrorCode;
+  String? _pdmErrorMessage;
+
   Future<Map<String, dynamic>?> _fetchPage({
     required int pageNum,
     required int pageSize,
@@ -67,10 +90,58 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
   @override
   void initState() {
     super.initState();
+    _showPdmTodos = widget.initialShowPdmTodos || widget.initialShowStudyTodos;
+    _showStudyTodos = !widget.initialShowPdmTodos;
     _selectedFilterIndex = widget.initialFilterIndex
         .clamp(0, _filters.length - 1)
         .toInt();
+    if (widget.initialPdmTasks != null) {
+      _pdmTasks = widget.initialPdmTasks!;
+      _pdmLoadedOnce = true;
+    }
     _load(reset: true);
+    if (_showPdmTodos && !_pdmLoadedOnce) {
+      _loadPdmTodos();
+    }
+  }
+
+  Future<void> _loadPdmTodos({bool refresh = false}) async {
+    setState(() {
+      _pdmLoading = true;
+      _pdmErrorCode = null;
+      _pdmErrorMessage = null;
+    });
+    try {
+      final res = await PdmApi.todos(refresh: refresh);
+      if (!mounted) return;
+      setState(() {
+        _pdmTasks = res.content;
+        _pdmLoading = false;
+        _pdmLoadedOnce = true;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pdmLoading = false;
+        _pdmLoadedOnce = true;
+        _pdmErrorCode = e.code;
+        _pdmErrorMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _pdmLoading = false;
+        _pdmLoadedOnce = true;
+        _pdmErrorCode = 'ERROR';
+        _pdmErrorMessage = '获取 PDM 待办失败，请稍后重试';
+      });
+    }
+  }
+
+  Future<void> _openPdmConnection() async {
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const PdmConnectionPage()));
+    if (mounted) _loadPdmTodos(refresh: true);
   }
 
   Future<void> _load({bool reset = false}) async {
@@ -88,10 +159,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       setState(() => _loadingMore = true);
     }
 
-    final page = await _fetchPage(
-      pageNum: _page,
-      pageSize: _pageSize,
-    );
+    final page = await _fetchPage(pageNum: _page, pageSize: _pageSize);
     if (!mounted || generation != _loadGeneration) return;
 
     if (page == null) {
@@ -117,10 +185,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
         _items.length < _total &&
         _page <= _maxAutoPrefetchPages) {
       setState(() => _loadingMore = true);
-      final nextPage = await _fetchPage(
-        pageNum: _page,
-        pageSize: _pageSize,
-      );
+      final nextPage = await _fetchPage(pageNum: _page, pageSize: _pageSize);
       if (!mounted || generation != _loadGeneration) return;
       if (nextPage == null) {
         setState(() => _loadingMore = false);
@@ -263,7 +328,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
         backgroundColor: AppColors.card,
         elevation: 0,
         title: const Text(
-          '我的申请',
+          '我的申请与待办',
           style: TextStyle(
             fontFamily: AppTypography.fontFamily,
             fontSize: AppTypography.navTitleSize,
@@ -275,15 +340,161 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
         actions: [
           IconButton(
             tooltip: '刷新',
-            onPressed: _loading ? null : () => _load(reset: true),
+            onPressed: (_showPdmTodos ? _pdmLoading : _loading)
+                ? null
+                : () {
+                    if (_showPdmTodos) {
+                      _loadPdmTodos(refresh: true);
+                      StudyStateEvents.changed();
+                    } else {
+                      _load(reset: true);
+                    }
+                  },
             icon: const Icon(Icons.refresh_rounded, size: 20),
           ),
         ],
       ),
       body: Column(
         children: [
-          _buildFilterBar(),
-          Expanded(child: _buildBody()),
+          _buildModeSwitchBar(),
+          if (!_showPdmTodos) _buildFilterBar(),
+          Expanded(
+            child: _showPdmTodos
+                ? Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                key: const ValueKey('todos-study-tab'),
+                                label: Text('学习待办 ($_studyTotal)'),
+                                selected: _showStudyTodos,
+                                onSelected: (_) =>
+                                    setState(() => _showStudyTodos = true),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ChoiceChip(
+                                key: const ValueKey('todos-pdm-tab'),
+                                label: Text(
+                                  '成长待办·PDM (${_pdmTasks.pendingCount})',
+                                ),
+                                selected: !_showStudyTodos,
+                                onSelected: (_) =>
+                                    setState(() => _showStudyTodos = false),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: IndexedStack(
+                          index: _showStudyTodos ? 0 : 1,
+                          children: [
+                            StudyTodosBody(
+                              onCountChanged: (count) {
+                                if (mounted) {
+                                  setState(() => _studyTotal = count);
+                                }
+                              },
+                            ),
+                            PdmTodoListBody(
+                              tasks: _pdmTasks,
+                              loading: _pdmLoading,
+                              errorCode: _pdmErrorCode,
+                              errorMessage: _pdmErrorMessage,
+                              onRefresh: () => _loadPdmTodos(refresh: true),
+                              onOpenConnection: _openPdmConnection,
+                              onTapTask: (task) =>
+                                  PdmActionNavigator.open(context, task.action),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                : _buildBody(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeSwitchBar() {
+    return Container(
+      color: AppColors.card,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              key: const ValueKey('my-requests-mode-service'),
+              onTap: () {
+                if (_showPdmTodos) setState(() => _showPdmTodos = false);
+              },
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: !_showPdmTodos
+                      ? AppColors.brand
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '办事申请',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: !_showPdmTodos
+                        ? Colors.white
+                        : AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: GestureDetector(
+              key: const ValueKey('my-requests-mode-pdm'),
+              onTap: () {
+                if (!_showPdmTodos) {
+                  setState(() => _showPdmTodos = true);
+                  if (!_pdmLoadedOnce && !_pdmLoading) {
+                    _loadPdmTodos();
+                  }
+                }
+              },
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: _showPdmTodos
+                      ? AppColors.brand
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  _pdmTasks.pendingCount + _studyTotal > 0
+                      ? '我的待办 (${_pdmTasks.pendingCount + _studyTotal})'
+                      : '我的待办',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _showPdmTodos
+                        ? Colors.white
+                        : AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -356,7 +567,11 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       return const AppStatusPanel(title: '正在加载申请', loading: true);
     }
     if (_error && _items.isEmpty) {
-      return AppStatusPanel(title: '申请列表加载失败', onRetry: () => _load(reset: true), retryLabel: '重新加载');
+      return AppStatusPanel(
+        title: '申请列表加载失败',
+        onRetry: () => _load(reset: true),
+        retryLabel: '重新加载',
+      );
     }
 
     final visible = _visibleItems;

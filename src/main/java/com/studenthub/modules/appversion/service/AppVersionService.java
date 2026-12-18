@@ -2,12 +2,15 @@ package com.studenthub.modules.appversion.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.studenthub.common.ErrorCode;
 import com.studenthub.exception.BusinessException;
 import com.studenthub.integration.storage.BinaryStorage;
 import com.studenthub.modules.appversion.controller.dto.AdminAppVersionRequest;
 import com.studenthub.modules.appversion.controller.dto.AppVersionCheckResponse;
 import com.studenthub.modules.appversion.controller.dto.AppVersionResponse;
+import com.studenthub.modules.appversion.controller.dto.AppPackageMetadata;
+import com.studenthub.modules.appversion.controller.dto.AppVersionMetadataRequest;
 import com.studenthub.modules.appversion.entity.AppVersionEntity;
 import com.studenthub.modules.appversion.mapper.AppVersionMapper;
 import jakarta.servlet.http.HttpServletResponse;
@@ -55,6 +58,42 @@ public class AppVersionService {
 
     private final AppVersionMapper versionMapper;
     private final BinaryStorage binaryStorage;
+    private final ApkPackageInspector apkPackageInspector;
+
+    public AppVersionResponse get(Long id) { return toResponse(requireVersion(id)); }
+
+    public void requireUploadTarget(Long id, String channel) {
+        var entity = requireVersion(id);
+        requireDraft(entity);
+        if (!"ANDROID".equals(entity.getPlatform()) || !entity.getChannel().equals(channel))
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "上传任务与版本平台或渠道不一致");
+    }
+
+    /** 仅由通过 HMAC 认证、校验 OSS 对象一致性的云端回调调用；不读取安装包字节。 */
+    @Transactional
+    public AppVersionResponse attachVerifiedPackage(Long targetId, String channel, String fileName, String key,
+            long size, String sha256, AppPackageMetadata metadata) {
+        AppVersionEntity entity = targetId == null ? versionMapper.selectOne(new LambdaQueryWrapper<AppVersionEntity>()
+                .eq(AppVersionEntity::getPlatform, "ANDROID").eq(AppVersionEntity::getChannel, channel)
+                .eq(AppVersionEntity::getVersionCode, metadata.versionCode()).last("FOR UPDATE")) : requireLockedVersion(targetId);
+        boolean creating = entity == null;
+        if (creating) {
+            entity = new AppVersionEntity();
+            apply(entity, new AdminAppVersionRequest("ANDROID", channel, metadata.versionCode(), metadata.versionName(), 0, false, null, null));
+            entity.setStatus("DRAFT"); entity.setDownloadCount(0L);
+        } else {
+            requireDraft(entity);
+            if (!channel.equals(entity.getChannel())) throw new BusinessException(ErrorCode.INVALID_PARAMETER, "草稿渠道已变化，请重新上传");
+        }
+        requireMatchingPackage(entity, metadata);
+        requireCompatibleRelease(entity, metadata);
+        entity.setPackageKey(key); entity.setPackageFileName(fileName); entity.setPackageSize(size); entity.setPackageSha256(sha256);
+        entity.setPackageName(metadata.packageName()); entity.setPackageVersionCode(metadata.versionCode());
+        entity.setPackageVersionName(metadata.versionName()); entity.setPackageSignerSha256(metadata.signerSha256());
+        try { requireUpdated(creating ? versionMapper.insert(entity) : versionMapper.updateById(entity)); }
+        catch (DuplicateKeyException exception) { throw new BusinessException(ErrorCode.INVALID_PARAMETER, "该版本已有上传结果，请刷新列表"); }
+        return toResponse(versionMapper.selectById(entity.getId()));
+    }
 
     public List<AppVersionResponse> list(String platform, String status) {
         String normalizedPlatform = StringUtils.hasText(platform) ? platform.trim().toUpperCase(Locale.ROOT) : null;
@@ -88,6 +127,7 @@ public class AppVersionService {
         AppVersionEntity update = new AppVersionEntity();
         update.setId(id);
         apply(update, request);
+        requireMatchingPackage(update, packageMetadata(entity));
         update.setVersion(entity.getVersion());
         try {
             requireUpdated(versionMapper.updateById(update));
@@ -97,82 +137,187 @@ public class AppVersionService {
         return toResponse(versionMapper.selectById(id));
     }
 
-    /**
-     * 原始流上传安装包（不经过 multipart）：校验扩展名/大小/ZIP 魔数，流式计算 SHA-256。
-     */
+    @Transactional
+    public AppVersionResponse updateMetadata(Long id, AppVersionMetadataRequest request) {
+        AppVersionEntity entity = requireLockedVersion(id);
+        requireMinimum(request.minSupportedVersionCode(), entity.getVersionCode());
+        AppVersionEntity update = new AppVersionEntity();
+        update.setId(id);
+        update.setUpdateLog(request.updateLog() == null ? "" : request.updateLog().trim());
+        update.setForceUpdate(request.forceUpdate());
+        update.setMinSupportedVersionCode(request.minSupportedVersionCode());
+        update.setVersion(entity.getVersion());
+        requireUpdated(versionMapper.updateById(update));
+        return toResponse(versionMapper.selectById(id));
+    }
+
+    /** 只解析、不创建版本或保存对象；供管理端自动填表和开发机推包使用。 */
+    public AppPackageMetadata inspectPackage(String fileName, InputStream input, long contentLength) {
+        if (!"apk".equals(extensionOf(sanitizeFileName(fileName))))
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "自动解析仅支持 APK");
+        try (StagedPackage staged = stagePackage(fileName, input, contentLength)) {
+            return apkPackageInspector.inspect(staged.path());
+        }
+    }
+
+    /** APK 只上传一次；存储成功后才写草稿，重试复用已有草稿并保留其更新说明。 */
+    @Transactional
+    public AppVersionResponse createFromApk(String channel, String fileName, InputStream input, long contentLength) {
+        String normalizedChannel = normalizeChannel(channel);
+        if (!"apk".equals(extensionOf(sanitizeFileName(fileName))))
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "自动创建版本仅支持 APK");
+        try (StagedPackage staged = stagePackage(fileName, input, contentLength)) {
+            AppPackageMetadata metadata = apkPackageInspector.inspect(staged.path());
+            AppVersionEntity entity = versionMapper.selectOne(new LambdaQueryWrapper<AppVersionEntity>()
+                    .eq(AppVersionEntity::getPlatform, "ANDROID")
+                    .eq(AppVersionEntity::getChannel, normalizedChannel)
+                    .eq(AppVersionEntity::getVersionCode, metadata.versionCode()).last("FOR UPDATE"));
+            boolean creating = entity == null;
+            if (creating) {
+                entity = new AppVersionEntity();
+                entity.setId(IdWorker.getId());
+                apply(entity, new AdminAppVersionRequest("ANDROID", normalizedChannel, metadata.versionCode(),
+                        metadata.versionName(), 0, false, null, null));
+                entity.setStatus("DRAFT");
+                entity.setDownloadCount(0L);
+            } else {
+                requireDraft(entity);
+            }
+            requireMatchingPackage(entity, metadata);
+            requireCompatibleRelease(entity, metadata);
+            if (!creating && staged.sha256().equals(entity.getPackageSha256())
+                    && StringUtils.hasText(entity.getPackageKey())) return toResponse(entity);
+            saveStagedPackage(entity, staged, metadata);
+            try {
+                requireUpdated(creating ? versionMapper.insert(entity) : versionMapper.updateById(entity));
+            } catch (DuplicateKeyException exception) {
+                throw new BusinessException(ErrorCode.INVALID_PARAMETER, "同一版本正在上传，请刷新版本列表后重试");
+            }
+            return toResponse(versionMapper.selectById(entity.getId()));
+        } catch (IOException exception) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "安装包保存失败，请稍后重试");
+        }
+    }
+
     @Transactional
     public AppVersionResponse uploadPackage(Long id, String fileName, InputStream input, long contentLength) {
-        AppVersionEntity entity = requireLockedVersion(id);
-        requireDraft(entity);
-        String safeName = sanitizeFileName(fileName);
-        String extension = extensionOf(safeName);
-        if (!PACKAGE_EXTENSIONS.contains(extension)) {
+        try (StagedPackage staged = stagePackage(fileName, input, contentLength)) {
+            AppVersionEntity entity = requireLockedVersion(id);
+            requireDraft(entity);
+            String expectedExtension = switch (entity.getPlatform()) {
+                case "ANDROID" -> "apk";
+                case "IOS" -> "ipa";
+                default -> "hap";
+            };
+            if (!expectedExtension.equals(staged.extension()))
+                throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包类型与版本平台不一致");
+            AppPackageMetadata metadata = "apk".equals(staged.extension()) ? apkPackageInspector.inspect(staged.path()) : null;
+            requireMatchingPackage(entity, metadata);
+            requireCompatibleRelease(entity, metadata);
+            AppVersionEntity update = new AppVersionEntity();
+            update.setId(id);
+            update.setPlatform(entity.getPlatform());
+            update.setChannel(entity.getChannel());
+            saveStagedPackage(update, staged, metadata);
+            update.setVersion(entity.getVersion());
+            requireUpdated(versionMapper.updateById(update));
+        } catch (IOException exception) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "安装包保存失败，请稍后重试");
+        }
+        return toResponse(versionMapper.selectById(id));
+    }
+
+    private void saveStagedPackage(AppVersionEntity entity, StagedPackage staged, AppPackageMetadata metadata) throws IOException {
+        String objectKey = PACKAGE_KEY_PREFIX + entity.getPlatform().toLowerCase(Locale.ROOT) + "/"
+                + sanitizeForObjectKey(entity.getChannel()) + "/" + entity.getId() + "/" + staged.sha256() + "." + staged.extension();
+        try (InputStream stream = Files.newInputStream(staged.path())) {
+            binaryStorage.putStream(objectKey, stream, staged.size(), contentTypeOf(staged.extension()));
+        }
+        entity.setPackageKey(objectKey);
+        entity.setPackageFileName(staged.fileName());
+        entity.setPackageSize(staged.size());
+        entity.setPackageSha256(staged.sha256());
+        if (metadata != null) {
+            entity.setPackageName(metadata.packageName());
+            entity.setPackageVersionCode(metadata.versionCode());
+            entity.setPackageVersionName(metadata.versionName());
+            entity.setPackageSignerSha256(metadata.signerSha256());
+        }
+    }
+
+    private StagedPackage stagePackage(String fileName, InputStream input, long contentLength) {
+        String safeName = sanitizeFileName(fileName), extension = extensionOf(safeName);
+        if (!PACKAGE_EXTENSIONS.contains(extension))
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包仅支持 .apk/.ipa/.hap");
-        }
-        if (contentLength <= 0) {
-            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "无法确定安装包大小，请使用带 Content-Length 的上传");
-        }
-        if (contentLength > MAX_PACKAGE_BYTES) {
-            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包不能超过 300MB");
-        }
+        if (contentLength <= 0 || contentLength > MAX_PACKAGE_BYTES)
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包需提供 Content-Length，大小应为 1 字节至 300MB");
         Path staged = null;
+        boolean complete = false;
         try {
-            // 先落临时文件并验证实际字节数，摘要确定后再写不可变对象键；内存仅保留 64KiB。
             staged = Files.createTempFile("studenthub-release-", ".upload");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             long actual = 0;
             try (InputStream stream = input; OutputStream out = Files.newOutputStream(staged)) {
                 byte[] magic = stream.readNBytes(4);
-                if (!isZipMagic(magic)) {
-                    throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包内容不是有效的 ZIP/APK/IPA/HAP 格式");
-                }
-                out.write(magic);
-                digest.update(magic);
-                actual += magic.length;
+                if (!isZipMagic(magic)) throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包内容不是有效的 ZIP 格式");
+                out.write(magic); digest.update(magic); actual += magic.length;
                 byte[] buffer = new byte[64 * 1024];
                 int read;
                 while ((read = stream.read(buffer)) != -1) {
                     actual += read;
-                    if (actual > contentLength || actual > MAX_PACKAGE_BYTES) {
+                    if (actual > contentLength || actual > MAX_PACKAGE_BYTES)
                         throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包实际大小与声明不符");
-                    }
-                    digest.update(buffer, 0, read);
-                    out.write(buffer, 0, read);
+                    out.write(buffer, 0, read); digest.update(buffer, 0, read);
                 }
             }
-            if (actual != contentLength) {
-                throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包实际大小与声明不符");
-            }
-            String sha256 = HexFormat.of().formatHex(digest.digest());
-            String objectKey = PACKAGE_KEY_PREFIX + entity.getPlatform().toLowerCase(Locale.ROOT) + "/"
-                    + sanitizeForObjectKey(entity.getChannel()) + "/" + id + "/" + sha256 + "." + extension;
-            try (InputStream stream = Files.newInputStream(staged)) {
-                binaryStorage.putStream(objectKey, stream, actual, contentTypeOf(extension));
-            }
-            AppVersionEntity update = new AppVersionEntity();
-            update.setId(id);
-            update.setPackageKey(objectKey);
-            update.setPackageFileName(safeName);
-            update.setPackageSize(actual);
-            update.setPackageSha256(sha256);
-            update.setVersion(entity.getVersion());
-            requireUpdated(versionMapper.updateById(update));
-        } catch (BusinessException exception) {
-            throw exception;
-        } catch (IOException exception) {
+            if (actual != contentLength) throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包实际大小与声明不符");
+            complete = true;
+            return new StagedPackage(staged, safeName, extension, actual, HexFormat.of().formatHex(digest.digest()));
+        } catch (IOException | NoSuchAlgorithmException exception) {
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "安装包读取失败，请重试");
-        } catch (NoSuchAlgorithmException exception) {
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "服务端摘要算法不可用");
-        } catch (RuntimeException exception) {
-            log.error("安装包存储失败, versionId={}, fileName={}", id, safeName, exception);
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "安装包保存失败，请稍后重试");
         } finally {
-            if (staged != null) {
-                try { Files.deleteIfExists(staged); }
-                catch (IOException exception) { log.warn("临时安装包清理失败, versionId={}", id); }
-            }
+            if (!complete && staged != null) deleteStaged(staged);
         }
-        return toResponse(versionMapper.selectById(id));
+    }
+
+    private static void deleteStaged(Path path) {
+        try { Files.deleteIfExists(path); }
+        catch (IOException exception) { log.warn("临时安装包清理失败"); }
+    }
+
+    private record StagedPackage(Path path, String fileName, String extension, long size, String sha256) implements AutoCloseable {
+        @Override public void close() { deleteStaged(path); }
+    }
+
+    private AppPackageMetadata packageMetadata(AppVersionEntity entity) {
+        return entity.getPackageName() == null ? null : new AppPackageMetadata(entity.getPackageName(),
+                entity.getPackageVersionCode(), entity.getPackageVersionName(), entity.getPackageSignerSha256());
+    }
+
+    private void requireMatchingPackage(AppVersionEntity entity, AppPackageMetadata metadata) {
+        if (metadata != null && (!"ANDROID".equals(entity.getPlatform())
+                || !metadata.versionCode().equals(entity.getVersionCode()) || !metadata.versionName().equals(entity.getVersionName())))
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "表单版本与 APK 不一致：APK 为 " + metadata.versionName()
+                    + "（code " + metadata.versionCode() + "）");
+    }
+
+    private void requireCompatibleRelease(AppVersionEntity entity, AppPackageMetadata metadata) {
+        if (metadata == null) return;
+        AppVersionEntity published = findLatestPublished(entity.getPlatform(), entity.getChannel());
+        requireCompatibleRelease(entity, metadata, published);
+    }
+
+    private void requireCompatibleRelease(AppVersionEntity entity, AppPackageMetadata metadata, AppVersionEntity published) {
+        if (metadata == null) return;
+        if (published == null || published.getId().equals(entity.getId()) || published.getPackageName() == null) return;
+        if (!metadata.packageName().equals(published.getPackageName())
+                || !metadata.signerSha256().equals(published.getPackageSignerSha256()))
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "APK 包名或签名证书与当前发布版不一致，现有用户将不能覆盖安装");
+    }
+
+    private void requireMinimum(Integer minimum, Integer versionCode) {
+        if (minimum != null && (minimum < 0 || minimum > versionCode))
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "最低支持版本应在 0 与当前 versionCode 之间");
     }
 
     @Transactional
@@ -194,6 +339,14 @@ public class AppVersionService {
         if (hasExternalUrl && !isHttpUrl(entity.getDownloadUrl())) {
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "外部下载地址必须以 http(s):// 开头");
         }
+        requireMatchingPackage(entity, packageMetadata(entity));
+        // 持有渠道锁后使用当前读；MySQL REPEATABLE READ 下不能沿用锁前建立的快照。
+        AppVersionEntity currentPublished = versionMapper.selectOne(new LambdaQueryWrapper<AppVersionEntity>()
+                .eq(AppVersionEntity::getPlatform, entity.getPlatform())
+                .eq(AppVersionEntity::getChannel, entity.getChannel())
+                .eq(AppVersionEntity::getStatus, "PUBLISHED")
+                .orderByDesc(AppVersionEntity::getVersionCode).last("LIMIT 1 FOR UPDATE"));
+        requireCompatibleRelease(entity, packageMetadata(entity), currentPublished);
         // 同一 platform+channel 只保留一个已发布版本
         versionMapper.update(null, new LambdaUpdateWrapper<AppVersionEntity>()
                 .eq(AppVersionEntity::getPlatform, entity.getPlatform())
@@ -284,6 +437,14 @@ public class AppVersionService {
         if (StringUtils.hasText(entity.getPackageSha256())) {
             response.setHeader("ETag", "\"" + entity.getPackageSha256() + "\"");
         }
+        String directUrl = resolveDownloadUrl(entity);
+        if (isHttpUrl(directUrl)) {
+            response.setHeader("Cache-Control", "no-store");
+            response.setStatus(HttpServletResponse.SC_FOUND);
+            response.setHeader("Location", directUrl);
+            if (countDownload) versionMapper.incrementDownloadCount(entity.getId());
+            return;
+        }
         response.setContentType(contentTypeOf(extension));
         if (size > 0) {
             response.setContentLengthLong(size);
@@ -315,6 +476,7 @@ public class AppVersionService {
     }
 
     private void apply(AppVersionEntity entity, AdminAppVersionRequest request) {
+        requireMinimum(request.minSupportedVersionCode(), request.versionCode());
         entity.setPlatform(requirePlatform(request.platform()));
         entity.setChannel(normalizeChannel(request.channel()));
         entity.setVersionCode(request.versionCode());
@@ -442,7 +604,7 @@ public class AppVersionService {
                 entity.getVersionCode(), entity.getVersionName(), entity.getMinSupportedVersionCode(),
                 entity.getForceUpdate(), entity.getUpdateLog(), entity.getPackageFileName(),
                 entity.getPackageSize(), entity.getPackageSha256(), hasPackage, downloadUrl,
-                entity.getStatus(), entity.getPublishedAt(), entity.getDownloadCount(), entity.getCreatedAt());
+                entity.getStatus(), entity.getPublishedAt(), entity.getDownloadCount(), entity.getCreatedAt(), packageMetadata(entity));
     }
 
     private AppVersionCheckResponse.Latest toLatest(AppVersionEntity entity) {

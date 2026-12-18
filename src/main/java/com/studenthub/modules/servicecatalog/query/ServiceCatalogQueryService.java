@@ -17,11 +17,12 @@ public class ServiceCatalogQueryService implements ServiceCatalogQuery {
     public Item enabledItem(String itemCode, Long campusId) {
         if (campusId == null || itemCode == null || itemCode.isBlank()) return null;
         ServiceItemEntity item = mapper.selectOne(new LambdaQueryWrapper<ServiceItemEntity>()
-                .select(ServiceItemEntity::getId, ServiceItemEntity::getItemName)
                 .eq(ServiceItemEntity::getItemCode, itemCode)
                 .eq(ServiceItemEntity::getCampusId, campusId)
                 .eq(ServiceItemEntity::getStatus, "ENABLED")
                 .last("LIMIT 1"));
-        return item == null ? null : new Item(item.getId(), item.getItemName());
+        return item == null ? null : new Item(item.getId(), item.getItemName(), item.getCampusId(), item.getSummary(),
+                item.getDescription(), item.getGuideContent(), item.getMaterialList(), item.getFaq(),
+                item.getFormSchema(), item.getSlaHours(), item.getUpdatedAt());
     }
 }
