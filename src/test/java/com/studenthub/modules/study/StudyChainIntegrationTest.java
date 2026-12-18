@@ -42,6 +42,65 @@ class StudyChainIntegrationTest {
     final String base="/api/app/study";
     final Exam fixture=new Exam("C01","高等数学","2026-11-12","14:00-16:00","一教101","027","考试");
 
+    @Test
+    void planPageQueryCountDoesNotGrowWithPageSize() throws Exception {
+        var exams = java.util.stream.IntStream.range(0, 12)
+                .mapToObj(i -> new Exam("C" + i, "课程" + i, "2026-11-12", "14:00-16:00", "一教101", "027", "考试"))
+                .toList();
+        when(school.examReport(eq(1002L), any(), any())).thenReturn(report(exams));
+        var snapshots = service.exams(1002L, "20260", "1").exams();
+        long id = 0;
+        for (var e : snapshots) {
+            id = service.createPlan(1002L, new StudyDtos.CreatePlan("plan-" + e.id(), e.id(),
+                    e.courseName(), null, "笔记")).plan().id();
+        }
+        session(id, false);
+        jdbc.update("UPDATE study_session SET state='COMPLETED',actual_minutes=47 WHERE plan_id=?", id);
+        jdbc.update("""
+                INSERT INTO study_session (id,plan_id,user_id,request_key,request_hash,title,study_date,
+                    start_time,end_time,starts_at,ends_at,state,actual_minutes,created_at,updated_at)
+                SELECT 810002,plan_id,user_id,'cancelled',request_hash,title,study_date,start_time,end_time,
+                       starts_at,ends_at,'CANCELLED',100,created_at,updated_at FROM study_session WHERE plan_id=?
+                """, id);
+        jdbc.update("INSERT INTO study_review(plan_id,user_id,summary,weaknesses,next_actions,end_evidence,created_at,updated_at) "
+                + "VALUES (?,1002,'总结','难点','继续','USER_CONFIRMED',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", id);
+        var expected = service.detail(1002L, id).plan();
+        assertEquals(47, expected.actualMinutes());
+        assertEquals(100, expected.completionPercent());
+        assertEquals(1, expected.cancelledSessionCount());
+        assertEquals("COMPLETED", expected.reviewStatus());
+        var binding = mock(JwBindingMapper.class);
+        when(binding.findByUserId(1002L)).thenReturn(bindings.findByUserId(1002L));
+        try (var real = Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
+            var conn = mock(java.sql.Connection.class, org.mockito.AdditionalAnswers.delegatesTo(real));
+            var source = new org.springframework.jdbc.datasource.SingleConnectionDataSource(conn, true);
+            var measured = new StudyService(new JdbcTemplate(source), school, binding, json, clock);
+            var counts = new ArrayList<Long>();
+            for (int size : List.of(1, 12)) {
+                clearInvocations(conn, binding);
+                var result = measured.plans(1002L, "ACTIVE", 1, size);
+                assertEquals(12, result.total());
+                assertEquals(size, result.items().size());
+                if (size == 12) {
+                    assertTrue(result.items().contains(expected));
+                    for (var p : result.items()) {
+                        assertEquals(p.id(), p.exam().planId());
+                        assertEquals(p.title(), p.exam().courseName());
+                        if (!p.id().equals(expected.id())) assertEquals(0, p.sessionCount());
+                    }
+                }
+                long statements = mockingDetails(conn).getInvocations().stream()
+                        .filter(call -> call.getMethod().getName().equals("prepareStatement")).count();
+                counts.add(statements + mockingDetails(binding).getInvocations().size());
+            }
+            System.out.println("plans(1, 12) SQL + binding reads = " + counts);
+            assertEquals(counts.get(0), counts.get(1));
+            assertTrue(counts.get(1) <= 4);
+            assertTrue(measured.plans(1002L, null, 3, 10).items().isEmpty());
+            assertTrue(measured.plans(1002L, "CANCELLED", 1, 10).items().isEmpty());
+        }
+    }
+
     @BeforeEach void setup() throws Exception {
         jdbc.update("DELETE FROM study_review");jdbc.update("DELETE FROM study_session");jdbc.update("DELETE FROM study_plan");jdbc.update("DELETE FROM study_exam_snapshot");
         now.set(Instant.parse("2026-11-07T02:00:00Z"));
