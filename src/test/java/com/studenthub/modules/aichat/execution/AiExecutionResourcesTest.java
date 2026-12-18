@@ -13,6 +13,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -88,6 +89,41 @@ class AiExecutionResourcesTest {
         assertTrue(entered.await(2, TimeUnit.SECONDS));
         resources.close();
         assertTrue(closed.await(2, TimeUnit.SECONDS));
+    }
+
+    @Test void cancellationClosesUpstreamBeforeInterruptingWorker() throws Exception {
+        var resources = mock(AiExecutionResources.class);
+        var task = ArgumentCaptor.forClass(Runnable.class);
+        var entered = new CountDownLatch(1);
+        var closed = new AtomicBoolean();
+        var closedAtInterrupt = new AtomicBoolean();
+        new AiStreamSession(mock(SseEmitter.class), resources).execute(() -> {
+            try (var hook = AiCallCancellation.onCancel(() -> closed.set(true))) {
+                entered.countDown();
+                new CountDownLatch(1).await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        verify(resources).executeStream(task.capture());
+        Thread worker = new Thread(task.getValue()) {
+            @Override public void interrupt() {
+                if (Thread.currentThread() != this) closedAtInterrupt.set(closed.get());
+                super.interrupt();
+            }
+        };
+        worker.start();
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            assertTrue(((Future<?>) task.getValue()).cancel(true));
+            assertTrue(closedAtInterrupt.get(), "上游关闭回调必须先于线程中断执行");
+        } finally {
+            if (worker.isAlive()) worker.interrupt();
+            worker.join(2000);
+        }
+        assertFalse(worker.isAlive());
     }
 
     @Test void fullSummaryQueueDoesNotFailAlreadySavedAnswer() throws Exception {

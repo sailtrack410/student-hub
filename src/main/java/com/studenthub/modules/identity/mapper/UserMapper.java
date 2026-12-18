@@ -22,6 +22,10 @@ public interface UserMapper extends BaseMapper<UserEntity> {
             + "WHERE worn_badge_code = #{badgeCode} AND deleted = 0")
     int clearWornBadgeByCode(@Param("badgeCode") String badgeCode);
 
+    @Update("UPDATE sys_user SET worn_badge_code = NULL, updated_at = CURRENT_TIMESTAMP "
+            + "WHERE id = #{userId} AND worn_badge_code = #{badgeCode} AND deleted = 0")
+    int clearUserWornBadge(@Param("userId") Long userId, @Param("badgeCode") String badgeCode);
+
     @Select("""
             SELECT DISTINCT u.id AS userId, u.username, u.display_name AS displayName, u.phone
               FROM sys_user u
