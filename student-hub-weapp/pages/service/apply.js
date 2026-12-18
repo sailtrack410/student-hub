@@ -57,7 +57,7 @@ Page({
   },
 
   async handleSubmit() {
-    if (!this.itemId || this.data.loading) {
+    if (!this.itemId || this.data.loading || this.data.submitted) {
       return;
     }
     // 必填项前置校验，给出更友好的提示
@@ -69,12 +69,22 @@ Page({
         wx.showToast({ title: `请填写「${field.label}」`, icon: 'none' });
         return;
       }
+      if (field.type === 'number' && !empty && (!Number.isSafeInteger(fieldValue) ||
+          (field.min != null && fieldValue < field.min) || (field.max != null && fieldValue > field.max))) {
+        const range = field.min != null && field.max != null ? `${field.min} 至 ${field.max} 之间的` : '';
+        wx.showToast({ title: `「${field.label}」应为${range}整数`, icon: 'none' });
+        return;
+      }
     }
     this.setData({ loading: true });
     try {
-      // 幂等键防止双击/弱网重试造成重复申请
-      const idempotencyKey = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      const detail = await api.submitRequest({ itemId: Number(this.itemId), formData }, idempotencyKey);
+      const body = { itemId: Number(this.itemId), formData };
+      const fingerprint = JSON.stringify(body);
+      if (this.lastSubmission !== fingerprint) {
+        this.lastSubmission = fingerprint;
+        this.submissionKey = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+      const detail = await api.submitRequest(body, this.submissionKey);
       this.setData({ submitted: detail });
       wx.showToast({ title: '提交成功', icon: 'success' });
     } catch (error) {
@@ -89,6 +99,8 @@ Page({
   },
 
   again() {
+    this.lastSubmission = null;
+    this.submissionKey = null;
     this.formData = {};
     this.itemLoaded = false;
     this.setData({ submitted: null, formData: {}, schema: [] });

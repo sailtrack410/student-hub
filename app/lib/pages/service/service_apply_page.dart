@@ -7,7 +7,20 @@ import '../../api/service_request_api.dart';
 import '../../services/image_compressor.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/image_upload_grid.dart';
-import 'my_requests_page.dart';
+import 'work_order_detail_page.dart';
+
+String? validateServiceNumber(Map<String, dynamic> field, String? raw) {
+  final label = field['label'] ?? field['key'];
+  final text = raw?.trim() ?? '';
+  if (text.isEmpty) return field['required'] == true ? '请填写$label' : null;
+  final value = int.tryParse(text, radix: 10);
+  if (value == null) return '$label应为整数';
+  final min = num.tryParse('${field['min']}');
+  final max = num.tryParse('${field['max']}');
+  if (min != null && value < min) return '$label不能小于$min';
+  if (max != null && value > max) return '$label不能大于$max';
+  return null;
+}
 
 /// 通用服务事项申请页：按 /api/app/services/{itemId} 的 formSchema 动态渲染
 class ServiceApplyPage extends StatefulWidget {
@@ -38,6 +51,7 @@ class _ServiceApplyPageState extends State<ServiceApplyPage> {
   bool _loading = true;
   bool _error = false;
   bool _submitting = false;
+  final _submission = ServiceSubmission();
 
   bool get _isGuide => _detail?['flowType'] == 'GUIDE';
 
@@ -240,7 +254,7 @@ class _ServiceApplyPageState extends State<ServiceApplyPage> {
   }
 
   Future<void> _submit() async {
-    if (_isGuide) return;
+    if (_isGuide || _submitting) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _imageErrors.clear());
     for (final field in _schema) {
@@ -291,23 +305,35 @@ class _ServiceApplyPageState extends State<ServiceApplyPage> {
             .map((item) => item.fileId!)
             .toList();
         if (fileIds.isNotEmpty) formData[key] = fileIds;
+      } else if (type == 'number') {
+        final text = _controllers[key]?.text.trim() ?? '';
+        if (text.isNotEmpty) formData[key] = int.parse(text, radix: 10);
       } else {
         formData[key] = _controllers[key]?.text.trim() ?? '';
       }
     }
 
-    final result = await ServiceRequestApi.submitRequest(
-      itemId: widget.itemId,
-      title: _title,
-      formData: formData,
-    );
-    if (!mounted) return;
-    setState(() => _submitting = false);
-    if (result == null) {
-      _toast('提交失败，请检查网络后重试');
-      return;
+    try {
+      final result = await ServiceRequestApi.submitRequest(
+        itemId: widget.itemId,
+        title: _title,
+        formData: formData,
+        submission: _submission,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) =>
+              WorkOrderDetailPage(requestId: result['requestId'].toString()),
+        ),
+      );
+    } on ApiException catch (error) {
+      if (mounted) _toast(error.message);
+    } catch (_) {
+      if (mounted) _toast('提交失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
-    _showSuccess();
   }
 
   void _toast(String message) {
@@ -316,95 +342,6 @@ class _ServiceApplyPageState extends State<ServiceApplyPage> {
         content: Text(message),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
-  }
-
-  void _showSuccess() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: const BoxDecoration(
-                color: Color(0xFFECFDF5),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.check_rounded,
-                size: 32,
-                color: AppColors.accent,
-              ),
-            ),
-            const SizedBox(height: 14),
-            const Text(
-              '申请提交成功',
-              style: TextStyle(
-                fontFamily: 'Noto Sans SC',
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              '可在「我的申请」查看流转进度',
-              style: TextStyle(
-                fontFamily: 'Noto Sans SC',
-                fontSize: 12,
-                color: AppColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      Navigator.of(context).pop();
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.textSecondary,
-                      side: const BorderSide(color: AppColors.border),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                    ),
-                    child: const Text('完成'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const MyRequestsPage(),
-                        ),
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.brand,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                    ),
-                    child: const Text('查看申请'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -735,9 +672,7 @@ class _ServiceApplyPageState extends State<ServiceApplyPage> {
         child = TextFormField(
           controller: _controllers[key],
           keyboardType: TextInputType.number,
-          validator: required
-              ? (v) => (v == null || v.trim().isEmpty) ? '请填写$label' : null
-              : null,
+          validator: (raw) => validateServiceNumber(field, raw),
           decoration: InputDecoration(
             hintText: hint ?? '请输入$label',
             hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),

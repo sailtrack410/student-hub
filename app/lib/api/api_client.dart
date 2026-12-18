@@ -145,12 +145,14 @@ class ApiClient {
     dynamic body,
     RequestCancellation? cancellation,
     Duration? requestTimeout,
+    String? idempotencyKey,
   }) => _request(
     'POST',
     Uri.parse('$baseUrl$path'),
     body: body,
     cancellation: cancellation,
     requestTimeout: requestTimeout,
+    idempotencyKey: idempotencyKey,
   );
   Future<dynamic> put(
     String path, {
@@ -179,6 +181,7 @@ class ApiClient {
     dynamic body,
     RequestCancellation? cancellation,
     Duration? requestTimeout,
+    String? idempotencyKey,
   }) async {
     final abort = Completer<void>();
     cancellation?.whenCancelled.then((_) {
@@ -190,6 +193,9 @@ class ApiClient {
       uri,
       abortTrigger: abort.future,
     )..headers.addAll(_buildHeaders());
+    if (idempotencyKey != null) {
+      request.headers['Idempotency-Key'] = idempotencyKey;
+    }
     if (body != null) request.body = jsonEncode(body);
     final requestToken = token;
     try {

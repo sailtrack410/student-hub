@@ -44,6 +44,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -79,12 +80,13 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
     private final RequestRoutingNotifications routingNotifications;
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ServiceRequestDetailResponse submit(AuthenticatedUser requester, SubmitServiceRequestRequest request,
                                                String idempotencyKey) {
-        ServiceRequestEntity previous = idempotencyKey == null || idempotencyKey.isBlank() ? null
-                : findByIdempotencyKey(requester.userId(), idempotencyKey.trim());
-        if (previous != null) return detail(requester, previous.getId());
+        String key = idempotencyKey == null || idempotencyKey.isBlank() ? null : idempotencyKey.trim();
+        if (key != null && key.length() > 64) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "申请标识过长");
+        }
         ServiceItemEntity item = serviceCatalogService.requireEnabledItem(request.itemId());
         ServiceFlowType flow = ServiceFlowType.resolve(item.getFlowType());
         if (flow == ServiceFlowType.GUIDE) {
@@ -93,6 +95,11 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         String normalizedFormData = serviceCatalogService.validateAndNormalizeFormData(
                 request.itemId(), request.formData());
 
+        String title = request.title() == null || request.title().isBlank() ? item.getItemName() : request.title().trim();
+        if (key != null) {
+            ServiceRequestEntity previous = findByIdempotencyKey(requester.userId(), key);
+            if (previous != null) return replay(requester, previous, item.getId(), title, normalizedFormData);
+        }
         ServiceRequestEntity entity = new ServiceRequestEntity();
         entity.setRequestNo(OrderNoGenerator.next(REQUEST_NO_PREFIX, null));
         entity.setCampusId(item.getCampusId());
@@ -102,14 +109,12 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         entity.setFlowType(flow.name());
         entity.setCategoryId(item.getCategoryId());
         entity.setRequesterId(requester.userId());
-        entity.setTitle(request.title() == null || request.title().isBlank()
-                ? item.getItemName() : request.title().trim());
+        entity.setTitle(title);
         entity.setFormData(normalizedFormData);
         applyLeaveFields(entity, normalizedFormData);
         entity.setStatus(RequestTransitions.Status.SUBMITTED.name());
         entity.setHandlerOrganizationId(item.getHandlerOrganizationId());
-        entity.setIdempotencyKey(idempotencyKey == null || idempotencyKey.isBlank()
-                ? null : idempotencyKey.trim());
+        entity.setIdempotencyKey(key);
         entity.setSubmittedAt(LocalDateTime.now());
         try {
             serviceRequestMapper.insert(entity);
@@ -118,7 +123,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
                 ServiceRequestEntity existing = findByIdempotencyKey(requester.userId(), entity.getIdempotencyKey());
                 if (existing != null) {
                     log.info("申请重复提交命中幂等键, requestId={}, requesterId={}", existing.getId(), requester.userId());
-                    return detail(requester, existing.getId());
+                    return replay(requester, existing, item.getId(), title, normalizedFormData);
                 }
             }
             throw new BusinessException(ErrorCode.REQUEST_DUPLICATE);
@@ -341,6 +346,15 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         if (entity == null || !requesterId.equals(entity.getRequesterId()))
             throw new BusinessException(ErrorCode.REQUEST_NOT_FOUND);
         return entity;
+    }
+
+    private ServiceRequestDetailResponse replay(AuthenticatedUser requester, ServiceRequestEntity previous,
+                                                Long itemId, String title, String formData) {
+        if (!itemId.equals(previous.getItemId()) || !title.equals(previous.getTitle())
+                || !java.util.Objects.equals(parseFormData(formData), parseFormData(previous.getFormData()))) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "本次提交内容已变更，请重新发起申请");
+        }
+        return detail(requester, previous.getId());
     }
 
     private ServiceRequestEntity findByIdempotencyKey(Long requesterId, String idempotencyKey) {
