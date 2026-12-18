@@ -114,6 +114,17 @@
             '      </table>',
             '    </div>',
 
+            '    <section v-if="activeTab === \'tasks\' && auditRequested && canViewAudit()" class="os-panel">',
+            '      <div class="os-panel-h"><h3>最近投递重试审计</h3><button class="os-btn sm" :disabled="auditLoading" @click="loadRetryAudits">刷新</button></div>',
+            '      <div v-if="retryAuditError" class="os-empty" role="alert">{{ retryAuditError }}</div>',
+            '      <div v-else-if="auditLoading" class="os-empty">加载中…</div>',
+            '      <table v-else class="pk" style="width:100%"><thead><tr><th>操作时间</th><th>任务 ID</th><th>操作人</th><th>操作结果</th></tr></thead>',
+            '        <tbody><tr v-for="row in retryAudits" :key="row.id"><td>{{ fmt(row.createdAt) }}</td><td>{{ row.resourceId }}</td><td>{{ row.operatorName }}</td>',
+            '          <td>{{ row.resultStatus === \'SUCCESS\' ? \'成功\' : \'失败\' }}</td></tr>',
+            '          <tr v-if="!retryAudits.length"><td colspan="4" class="os-empty">暂无投递重试记录</td></tr>',
+            '        </tbody></table>',
+            '    </section>',
+
             /* ---------------- 模板 ---------------- */
             '    <div v-if="activeTab === \'templates\'" style="overflow:auto;flex:1">',
             '      <table class="pk" style="width:100%;border-collapse:collapse;table-layout:fixed">',
@@ -563,14 +574,47 @@
                     .then(function () { El.ElMessage.success('任务已取消'); loadTasks(); })
                     .catch(function (error) { if (error !== 'cancel' && error !== 'close') El.ElMessage.error((error && error.message) || '取消失败'); });
             }
-            function retryTask(task) {
-                El.ElMessageBox.confirm('将重试失败与未配置的投递明细，可能产生新的投递记录，确定继续？', '重试推送', { type: 'warning' })
-                    .then(function () { return api.post('/api/admin/push/tasks/' + task.id + '/retry'); })
-                    .then(function (data) {
-                        El.ElMessage.success('重试完成：成功 ' + (data.successCount || 0) + ' 条，未配置 ' + (data.notConfiguredCount || 0) + ' 条');
-                        loadTasks();
-                    })
-                    .catch(function (error) { if (error !== 'cancel' && error !== 'close') El.ElMessage.error((error && error.message) || '重试失败'); });
+            var retryAudits = Vue.ref([]);
+            var auditRequested = Vue.ref(false);
+            var auditLoading = Vue.ref(false);
+            var retryAuditError = Vue.ref('');
+            var auditGeneration = 0;
+            function canViewAudit() {
+                return window.AdminRouter.canAccess(window.AdminApp.state.user, 'audit');
+            }
+            async function loadRetryAudits() {
+                if (!canViewAudit()) return;
+                var generation = ++auditGeneration;
+                auditRequested.value = auditLoading.value = true;
+                retryAuditError.value = '';
+                try {
+                    var data = await api.get('/api/admin/audit-logs?action=ADMIN_RETRY_PUSH_TASK&pageNum=1&pageSize=5');
+                    if (generation === auditGeneration) retryAudits.value = data.records || [];
+                } catch (error) {
+                    if (generation === auditGeneration) retryAuditError.value = '审计记录刷新失败，请重新刷新';
+                } finally {
+                    if (generation === auditGeneration) auditLoading.value = false;
+                }
+            }
+            async function retryTask(task) {
+                try {
+                    await El.ElMessageBox.confirm('将重试失败与未配置的投递明细，可能产生新的投递记录，确定继续？', '重试推送', { type: 'warning' });
+                } catch (_) { return; }
+                try {
+                    var data = await api.post('/api/admin/push/tasks/' + task.id + '/retry');
+                    El.ElMessage.success('重试完成：成功 ' + (data.successCount || 0) + ' 条，未配置 ' + (data.notConfiguredCount || 0) + ' 条');
+                    loadTasks();
+                    if (deliveryOpen.value && deliveryTask.id === task.id) loadDeliveries();
+                } catch (error) {
+                    El.ElMessage.error((error && error.message) || '重试失败');
+                }
+                // 管理端成功和失败的写操作均留痕。跨页只发送失效通知，不传递审计内容。
+                if (window.BroadcastChannel) {
+                    var channel = new window.BroadcastChannel('studenthub-admin-audit');
+                    channel.postMessage('push-retry');
+                    channel.close();
+                }
+                await loadRetryAudits();
             }
             function removeTask(task) {
                 El.ElMessageBox.confirm('删除任务会同时删除投递明细，确定删除「' + task.taskName + '」？', '删除任务', { type: 'warning' })
@@ -616,6 +660,7 @@
                 loadDeliveries: loadDeliveries, reloadAll: reloadAll, switchTab: switchTab,
                 sum: sum, canSend: canSend, fmt: fmt, pct: pct,
                 openTaskCreate: openTaskCreate, applyTemplate: applyTemplate, submitTask: submitTask,
+                auditRequested, auditLoading, retryAudits, retryAuditError, loadRetryAudits, canViewAudit,
                 sendTask: sendTask, cancelTask: cancelTask, retryTask: retryTask, removeTask: removeTask,
                 openTemplateCreate: openTemplateCreate, openTemplateEdit: openTemplateEdit,
                 submitTemplate: submitTemplate, removeTemplate: removeTemplate,

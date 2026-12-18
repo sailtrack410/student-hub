@@ -6,6 +6,7 @@
     window.AdminPages = window.AdminPages || {};
 
     var ACTION_LABEL = {
+        ADMIN_RETRY_PUSH_TASK: '投递重试',
         // 登录事件（SYS10）
         LOGIN_SUCCESS: '登录成功',
         LOGIN_FAILED: '登录失败',
@@ -83,6 +84,7 @@
         REPLY_ADMIN_EVALUATION: '回复服务评价'
     };
     var RESOURCE_LABEL = {
+        PUSH: '消息推送',
         SYSTEM_CONFIG: '系统配置',
         USERS: '用户',
         SYS_USER: '用户',
@@ -261,7 +263,9 @@
                 if (!v) return '（无）';
                 try { return JSON.stringify(JSON.parse(v), null, 2); } catch (e) { return v; }
             }
+            var generation = 0;
             function load() {
+                var current = ++generation;
                 var params = new URLSearchParams();
                 params.set('pageNum', String(pageNum.value));
                 params.set('pageSize', String(pageSize));
@@ -272,10 +276,11 @@
                 if (filters.endAt) params.set('endAt', filters.endAt + ':00');
                 api.get('/api/admin/audit-logs?' + params.toString())
                     .then(function (data) {
+                        if (current !== generation) return;
                         rows.value = (data && data.records) || [];
                         total.value = (data && data.total) || 0;
                     })
-                    .catch(function (error) { El.ElMessage.error(error.message || '审计日志加载失败'); });
+                    .catch(function (error) { if (current === generation) El.ElMessage.error(error.message || '审计日志加载失败'); });
             }
             function search() { pageNum.value = 1; load(); }
             function reset() {
@@ -350,7 +355,20 @@
             var latestTime = Vue.computed(function () { return rows.value.length ? fmt(rows.value[0].createdAt).slice(5, 16) : '—'; });
             var latestOperator = Vue.computed(function () { return rows.value.length ? (rows.value[0].operatorName || '—') : '—'; });
 
-            Vue.onMounted(load);
+            var channel;
+            Vue.onMounted(function () {
+                if (window.BroadcastChannel) {
+                    channel = new window.BroadcastChannel('studenthub-admin-audit');
+                    channel.onmessage = function (event) {
+                        if (event.data === 'push-retry') load();
+                    };
+                }
+                load();
+            });
+            Vue.onUnmounted(function () {
+                generation++;
+                if (channel) channel.close();
+            });
             return {
                 rows: rows, total: total, pageNum: pageNum, totalPages: totalPages, filters: filters,
                 actionOptions: actionOptions, resourceOptions: resourceOptions,
