@@ -300,6 +300,26 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('证明待领取显示窗口和领取时间，办结后隐藏领取提示', (tester) async {
+    for (final ready in [true, false]) {
+      final data = {
+        ...request(flow: 'MANUAL', status: ready ? 'PROCESSING' : 'COMPLETED'),
+        'itemCode': 'CERT-ENROLL',
+        'businessStatus': ready ? 'READY_FOR_PICKUP' : 'COMPLETED',
+        'statusLabel': ready ? '待领取' : '已完成',
+        'pickupLocation': '教务大厅 2 号窗口',
+        'pickupTime': '工作日 9:00-17:00',
+      };
+      await tester.pumpWidget(MaterialApp(home: WorkOrderDetailPage(
+        key: ValueKey(ready), requestId: 'request-1', detailLoader: (_) async => data,
+      )));
+      await tester.pumpAndSettle();
+      expect(find.text('教务大厅 2 号窗口'), ready ? findsOneWidget : findsNothing);
+      expect(find.text('工作日 9:00-17:00'), ready ? findsOneWidget : findsNothing);
+      expect(find.text('确认完工'), findsNothing);
+    }
+  });
+
   testWidgets('请假销假后显示学生业务终态及销假时间', (tester) async {
     final data = {
       ...request(status: 'COMPLETED'),

@@ -151,12 +151,18 @@
             '        </div>',
             '      </template>',
 
+            '      <template v-if="detail.pickupLocation && detail.pickupTime">',
+            '        <div class="plbl">领取通知</div>',
+            '        <div class="row">领取地点　{{ detail.pickupLocation }}</div>',
+            '        <div class="row">领取时间　{{ detail.pickupTime }}</div>',
+            '      </template>',
+
             '      <template v-if="(detail.timeline || []).length">',
             '        <div class="plbl">处理时间线</div>',
             '        <div style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto">',
             '          <div v-for="(log, idx) in detail.timeline" :key="idx" style="display:flex;gap:8px;font-size:12px;color:var(--tk-text3)">',
             '            <span style="flex:none;color:var(--tk-muted)">{{ fmt(log.createdAt) }}</span>',
-            '            <b style="flex:none;color:var(--tk-text)">{{ log.action }}</b>',
+            '            <b style="flex:none;color:var(--tk-text)">{{ log.action === "PICKUP_READY" ? "通知领取" : log.action }}</b>',
             '            <span style="flex:none">{{ log.operatorName }}</span>',
             '            <span style="color:var(--tk-text2)">{{ log.comment || "" }}</span>',
             '          </div>',
@@ -166,11 +172,16 @@
             '      <template v-if="(detail.availableActions || []).length">',
             '        <div class="plbl">办理操作</div>',
             '        <div class="radio" v-if="detail.availableActions.indexOf(\'APPROVE\') >= 0" :class="{ on: action === \'APPROVE\' }" @click="action = \'APPROVE\'"><span class="dot"></span>受理（转人工处理中）</div>',
+            '        <div class="radio" v-if="detail.availableActions.includes(\'PICKUP_READY\')" :class="{ on: action === \'PICKUP_READY\' }" @click="action = \'PICKUP_READY\'"><span class="dot"></span>{{ detail.pickupLocation ? "更新领取通知" : "通知领取" }}</div>',
             '        <div class="radio" v-if="detail.availableActions.indexOf(\'REJECT\') >= 0" :class="{ on: action === \'REJECT\' }" @click="action = \'REJECT\'"><span class="dot"></span>驳回（需填写驳回原因）</div>',
             '        <div class="radio" v-if="detail.availableActions.indexOf(\'COMPLETE\') >= 0" :class="{ on: action === \'COMPLETE\' }" @click="action = \'COMPLETE\'"><span class="dot"></span>人工办结（记录实际办理结果）</div>',
-            '        <div class="fld"><label>审批意见</label><textarea class="pta" v-model="comment" maxlength="512" placeholder="将记录到申请时间线"></textarea></div>',
+            '        <template v-if="action === \'PICKUP_READY\'">',
+            '          <div class="fld"><label for="pickupLocation">领取地点 <em>*</em></label><div class="pin"><input id="pickupLocation" v-model="pickupLocation" maxlength="120" required></div></div>',
+            '          <div class="fld"><label for="pickupTime">领取时间 <em>*</em></label><div class="pin"><input id="pickupTime" v-model="pickupTime" maxlength="120" required></div></div>',
+            '        </template>',
+            '        <div v-else class="fld"><label>审批意见</label><textarea class="pta" v-model="comment" maxlength="512"></textarea></div>',
             '        <div class="pbtn"><span class="sp"></span><button class="c ghost" @click="detailVisible = false">取消</button>',
-            '          <button class="c" :class="action === \'REJECT\' ? \'red\' : \'green\'" :disabled="submitting" @click="submit">{{ submitting ? "提交中…" : (action === \'APPROVE\' ? "确认受理" : action === \'COMPLETE\' ? "确认办结" : "确认驳回") }}</button></div>',
+            '          <button class="c" :class="action === \'REJECT\' ? \'red\' : \'green\'" :disabled="submitting" @click="submit">{{ submitting ? "提交中…" : (action === \'PICKUP_READY\' ? "发送领取通知" : action === \'APPROVE\' ? "确认受理" : action === \'COMPLETE\' ? "确认办结" : "确认驳回") }}</button></div>',
             '      </template>',
             '      <div class="pbtn" v-else><span class="sp"></span><button class="c ghost" @click="detailVisible = false">关闭</button></div>',
             '    </div>',
@@ -194,6 +205,8 @@
             var detailVisible = Vue.ref(false);
             var action = Vue.ref('APPROVE');
             var comment = Vue.ref('');
+            var pickupLocation = Vue.ref('');
+            var pickupTime = Vue.ref('');
             var submitting = Vue.ref(false);
 
             function load() {
@@ -232,7 +245,10 @@
                         if (data.flowType === 'LEAVE_APPROVAL') { detailVisible.value = false; openLeave(data); return; }
                         detail.value = data;
                         var actions = data.availableActions || [];
-                        action.value = actions.indexOf('APPROVE') >= 0 ? 'APPROVE' : actions.indexOf('COMPLETE') >= 0 ? 'COMPLETE' : 'REJECT';
+                        pickupLocation.value = data.pickupLocation || '';
+                        pickupTime.value = data.pickupTime || '';
+                        action.value = actions.includes('PICKUP_READY') && !data.pickupLocation ? 'PICKUP_READY'
+                            : actions.includes('APPROVE') ? 'APPROVE' : actions.includes('COMPLETE') ? 'COMPLETE' : 'REJECT';
                         comment.value = '';
                     })
                     .catch(function (error) {
@@ -242,17 +258,36 @@
             }
 
             function submit() {
-                if (!detail.value || (detail.value.availableActions || []).indexOf(action.value) < 0) return;
-                if (action.value === 'REJECT' && !comment.value.trim()) {
-                    El.ElMessage.warning('驳回需填写原因');
-                    return;
+                var current = detail.value;
+                var choice = action.value;
+                if (submitting.value || !current || !(current.availableActions || []).includes(choice)) return;
+                var body = { comment: comment.value.trim() || null };
+                var endpoint = '/review';
+                if (choice === 'PICKUP_READY') {
+                    body = { pickupLocation: pickupLocation.value.trim(), pickupTime: pickupTime.value.trim() };
+                    if (!body.pickupLocation || !body.pickupTime) {
+                        El.ElMessage.warning('请填写领取地点和领取时间');
+                        return;
+                    }
+                    if (current.pickupLocation === body.pickupLocation && current.pickupTime === body.pickupTime) {
+                        El.ElMessage.warning('领取信息未变更');
+                        return;
+                    }
+                    endpoint = '/pickup';
+                } else if (choice === 'COMPLETE') {
+                    endpoint = '/complete';
+                } else {
+                    if (choice === 'REJECT' && !body.comment) {
+                        El.ElMessage.warning('驳回需填写原因');
+                        return;
+                    }
+                    body.action = choice;
                 }
                 submitting.value = true;
-                var body = { comment: comment.value.trim() || null };
-                if (action.value !== 'COMPLETE') body.action = action.value;
-                api.post('/api/admin/service-requests/' + detail.value.requestId + (action.value === 'COMPLETE' ? '/complete' : '/review'), body)
+                return api.post('/api/admin/service-requests/' + current.requestId + endpoint, body)
                     .then(function () {
-                        El.ElMessage.success(action.value === 'APPROVE' ? '已受理' : action.value === 'COMPLETE' ? '已办结' : '已驳回');
+                        El.ElMessage.success({ APPROVE: '已受理', COMPLETE: '已办结', REJECT: '已驳回', PICKUP_READY: '领取通知已发送' }[choice]);
+                        if (detail.value !== current) { load(); return; }
                         detailVisible.value = false;
                         load();
                     })
@@ -383,6 +418,7 @@
                 tabs: TABS, status: status, rows: rows, total: total, pageNum: pageNum, pageSize: pageSize,
                 loading: loading, totalPages: totalPages, pageNumbers: pageNumbers, goPage: goPage,
                 switchStatus: switchStatus, load: load, reload: reload, exporting: exporting, exportCsv: exportCsv,
+                pickupLocation: pickupLocation, pickupTime: pickupTime,
                 detail: detail, detailVisible: detailVisible, action: action, comment: comment, submitting: submitting,
                 openDetail: openDetail, submit: submit, formEntries: formEntries, flowLabel: flowLabel, canOperate: canOperate,
                 slaTone: slaTone, slaText: slaText,

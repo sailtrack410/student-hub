@@ -227,9 +227,22 @@ function buildProcessNodes(raw) {
       ])
     : [
       ['SUBMIT', '提交申请', ['SUBMIT']],
-      ['PROCESSING', '处理中', ['DISPATCH', 'START']],
+      ['PROCESSING', '处理中', ['ACCEPT', 'APPROVE', 'DISPATCH', 'START']],
       ['COMPLETE', '已完成', ['COMPLETE']]
     ];
+
+  if (!order && raw.flowType === 'MANUAL' && raw.itemCode === 'CERT-ENROLL') {
+    const ready = raw.businessStatus === 'READY_FOR_PICKUP';
+    if (ready || logs.some(log => log.action === 'PICKUP_READY')) {
+      definitions.splice(2, 0, ['PICKUP_READY', ready ? '待领取' : '已通知领取', ['PICKUP_READY']]);
+    }
+    if (raw.status === 'CANCELLED' || raw.status === 'REJECTED') {
+      const terminal = raw.status === 'CANCELLED' ? 'CANCEL' : 'REJECT';
+      definitions.pop();
+      if (!logs.some(log => log.action === 'ACCEPT')) definitions.splice(1, 1);
+      definitions.push([terminal, raw.statusLabel, [terminal]]);
+    }
+  }
 
   const latestLogs = {};
   logs.forEach((log) => {
@@ -238,7 +251,9 @@ function buildProcessNodes(raw) {
   });
 
   const status = order ? String(order.status || '').toUpperCase() : String(raw.status || '').toUpperCase();
-  const currentIndex = order
+  const currentIndex = raw.businessStatus === 'READY_FOR_PICKUP' ? 2
+    : !order && ['REJECTED', 'CANCELLED'].includes(status) && raw.itemCode === 'CERT-ENROLL' ? definitions.length - 1
+    : order
     ? ({ PENDING_DISPATCH: 0, ASSIGNED: 2, PROCESSING: 2, ONSITE_PHOTO_RECORDED: 4,
       PENDING_CONFIRMATION: 5, COMPLETED: definitions.length - 1, REJECTED: 0, CANCELLED: 0 }[status] ?? 0)
     : ({ SUBMITTED: 0, PROCESSING: 1, COMPLETED: definitions.length - 1, REJECTED: 1, CANCELLED: 1 }[status] ?? 0);

@@ -249,6 +249,8 @@ class ServiceRequestDetail {
   final String? leaveEndAt;
   final num? leaveDays;
   final String? approvalComment;
+  final String? pickupLocation;
+  final String? pickupTime;
   final String? leaveCancelAt;
   final String? leaveCancelStatus;
   final int? slaHours;
@@ -278,6 +280,8 @@ class ServiceRequestDetail {
     this.leaveEndAt,
     this.leaveDays,
     this.approvalComment,
+    this.pickupLocation,
+    this.pickupTime,
     this.leaveCancelAt,
     this.leaveCancelStatus,
     this.slaHours,
@@ -320,6 +324,8 @@ class ServiceRequestDetail {
           ? json['leaveDays'] as num
           : num.tryParse(json['leaveDays']?.toString() ?? ''),
       approvalComment: json['approvalComment']?.toString(),
+      pickupLocation: json['pickupLocation']?.toString(),
+      pickupTime: json['pickupTime']?.toString(),
       leaveCancelAt: json['leaveCancelAt']?.toString(),
       leaveCancelStatus: json['leaveCancelStatus']?.toString(),
       slaHours: (json['slaHours'] as num?)?.toInt(),

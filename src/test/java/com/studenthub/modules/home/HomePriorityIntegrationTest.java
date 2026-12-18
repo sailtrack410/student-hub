@@ -50,6 +50,30 @@ class HomePriorityIntegrationTest {
         assertTrue(selected.availableActions().isEmpty());
     }
 
+    private void preparePickup() {
+        prepareRequests();
+        jdbc.update("""
+                UPDATE service_request SET flow_type='MANUAL', item_code='CERT-ENROLL', leave_end_at=NULL,
+                       pickup_location='教务处', pickup_time='上午' WHERE id=3001
+                """);
+    }
+
+    @Test
+    void confirmationBeatsPickup() {
+        preparePickup();
+        assertEquals(3002L, home.dashboard(student).inProgressRequest().requestId());
+    }
+
+    @Test
+    void pickupBeatsOrdinaryProcessing() {
+        preparePickup();
+        jdbc.update("UPDATE work_order SET status='PROCESSING',due_at='2026-12-01 12:00:00' WHERE id=4001");
+        var selected = home.dashboard(student).inProgressRequest();
+        assertEquals(3001L, selected.requestId());
+        assertEquals("READY_FOR_PICKUP", selected.businessStatus());
+        assertEquals("待领取", selected.statusLabel());
+    }
+
     private void prepareRequests() {
         jdbc.update("UPDATE service_request SET deleted=1 WHERE requester_id=1002 AND id NOT IN (3001,3002)");
         jdbc.update("""

@@ -149,6 +149,52 @@ class ServiceFlowSplitIntegrationTest {
         assertEquals(before, jdbc.queryForObject("SELECT COUNT(*) FROM service_request", Integer.class));
     }
 
+    @Test
+    void certificatePickupRequiresAcceptanceAndNotifiesOnce() throws Exception {
+        var certificate = submit("""
+                {"itemId":3001,"formData":{"purpose":"实习求职","copies":2}}
+                """);
+        long id = certificate.path("requestId").asLong();
+        String path = "/api/admin/service-requests/" + id;
+        String notice = """
+                {"pickupLocation":"  教务大厅 2 号窗口  ","pickupTime":"工作日 9:00-17:00"}
+                """;
+        String approve = "{\"action\":\"APPROVE\",\"comment\":\"人工受理\"}";
+        call(post(path + "/pickup"), "admin", notice, 409);
+        call(post(path + "/review"), "admin", approve, 200);
+        assertTrue(hasAction(call(get(path), "admin", null, 200), "PICKUP_READY"));
+        call(post(path + "/pickup"), "requester", notice, 403);
+        call(post(path + "/pickup"), "admin", "{\"pickupLocation\":\"  \"}", 400);
+        call(post(path + "/pickup"), "admin", notice, 200);
+        call(post(path + "/pickup"), "admin", notice, 200);
+        var student = detail(id);
+        assertEquals("PROCESSING", student.path("status").asText());
+        assertEquals("READY_FOR_PICKUP", student.path("businessStatus").asText());
+        assertEquals("待领取", student.path("statusLabel").asText());
+        assertEquals("教务大厅 2 号窗口", student.path("pickupLocation").asText());
+        assertEquals("工作日 9:00-17:00", student.path("pickupTime").asText());
+        assertEquals("人工受理", student.path("approvalComment").asText());
+        assertFalse(hasAction(student, "PICKUP_READY"));
+        assertNoOrder(id, student);
+        assertEquals(1, count("SELECT COUNT(*) FROM service_request_log WHERE request_id=? AND action='PICKUP_READY'", id));
+        assertEquals(1, count("SELECT COUNT(*) FROM notification WHERE related_id=? AND recipient_id=1002 AND related_type='SERVICE_REQUEST' AND title='在读证明待领取'", id));
+        call(post(path + "/pickup"), "admin", notice.replace("2 号", "3 号"), 200);
+        assertEquals("教务大厅 3 号窗口", detail(id).path("pickupLocation").asText());
+        var admin = call(get(path), "admin", null, 200);
+        assertEquals("待领取", admin.path("statusLabel").asText());
+        assertTrue(hasAction(admin, "COMPLETE"));
+        call(post(path + "/complete"), "admin", "{\"comment\":\"已核对领取\"}", 200);
+        assertEquals("COMPLETED", detail(id).path("businessStatus").asText());
+        call(post(path + "/pickup"), "admin", notice, 409);
+        var venue = submit("""
+                {"itemId":2002,"formData":{"activityName":"班级活动","venue":"报告厅","useDate":"2026-11-20","description":"场地核实"}}
+                """);
+        String other = "/api/admin/service-requests/" + venue.path("requestId").asText();
+        call(post(other + "/review"), "admin", approve, 200);
+        assertFalse(hasAction(call(get(other), "admin", null, 200), "PICKUP_READY"));
+        call(post(other + "/pickup"), "admin", notice, 409);
+    }
+
     @Test void venueAndCertificateUseManualAcceptanceAndCompletion() throws Exception {
         String[] requests = {
                 "{\"itemId\":2002,\"formData\":{\"activityName\":\"班级活动\",\"venue\":\"报告厅\",\"useDate\":\"2026-11-20\",\"description\":\"人工核实场地\"}}",

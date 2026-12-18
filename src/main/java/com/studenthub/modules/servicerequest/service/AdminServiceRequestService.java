@@ -29,6 +29,7 @@ import com.studenthub.modules.servicerequest.controller.dto.AdminRequestEvaluati
 import com.studenthub.modules.servicerequest.controller.dto.AdminRequestMaterialResponse;
 import com.studenthub.modules.servicerequest.controller.dto.AdminRequesterResponse;
 import com.studenthub.modules.servicerequest.controller.dto.AdminReviewRequest;
+import com.studenthub.modules.servicerequest.controller.dto.CertificatePickupRequest;
 import com.studenthub.modules.servicerequest.controller.dto.AdminServiceRequestDetailResponse;
 import com.studenthub.modules.servicerequest.controller.dto.AdminServiceRequestPageQuery;
 import com.studenthub.modules.servicerequest.controller.dto.AdminServiceRequestSummaryResponse;
@@ -158,7 +159,8 @@ public class AdminServiceRequestService {
                 timeline(entity.getId()),
                 availableActions(entity), RequestBusinessView.flowType(entity), entity.getItemCode(),
                 RequestBusinessView.status(entity, order == null ? null : order.getStatus()),
-                RequestBusinessView.label(entity, order == null ? null : order.getStatus()), entity.getApprovalComment());
+                RequestBusinessView.label(entity, order == null ? null : order.getStatus()), entity.getApprovalComment(),
+                entity.getPickupLocation(), entity.getPickupTime());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -196,6 +198,34 @@ public class AdminServiceRequestService {
                 entity.getRequesterId(), "REQUEST", to == RequestTransitions.Status.REJECTED ? "申请已驳回" : "申请已受理",
                 "申请「" + entity.getTitle() + "」" + (to == RequestTransitions.Status.REJECTED ? "已驳回：" + request.comment() : "已转人工处理。"),
                 "SERVICE_REQUEST", entity.getId()));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void pickup(AuthenticatedUser operator, Long requestId, CertificatePickupRequest request) {
+        ServiceRequestEntity entity = requireCampusRequest(requestId);
+        ensureScope(entity);
+        if (!RequestBusinessView.enrollmentCertificate(entity)) {
+            throw new BusinessException(ErrorCode.REQUEST_STATE_INVALID, "仅在读证明申请可发送领取通知");
+        }
+        var from = RequestTransitions.parse(entity.getStatus());
+        var to = RequestTransitions.target(RequestTransitions.Action.PICKUP_READY, from);
+        String location = request.pickupLocation().strip();
+        String time = request.pickupTime().strip();
+        if (location.equals(entity.getPickupLocation()) && time.equals(entity.getPickupTime())) return;
+
+        ServiceRequestEntity update = new ServiceRequestEntity();
+        update.setId(entity.getId());
+        update.setVersion(entity.getVersion());
+        update.setPickupLocation(location);
+        update.setPickupTime(time);
+        if (requestMapper.updateById(update) == 0) {
+            throw new BusinessException(ErrorCode.REQUEST_STATE_INVALID, "申请已变更，请刷新后重试");
+        }
+        String message = "领取地点：" + location + "。领取时间：" + time;
+        requestLogRecorder.record(requestId, null, RequestTransitions.Action.PICKUP_READY, from, to,
+                operator.userId(), operator.displayName(), message);
+        notificationService.send(new com.studenthub.modules.notification.service.dto.NotificationSendCommand(
+                entity.getRequesterId(), "REQUEST", "在读证明待领取", message, "SERVICE_REQUEST", requestId));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -346,7 +376,8 @@ public class AdminServiceRequestService {
                 != com.studenthub.modules.servicecatalog.enums.ServiceFlowType.MANUAL) return List.of();
         return switch (entity.getStatus()) {
             case "SUBMITTED" -> List.of("APPROVE", "REJECT");
-            case "PROCESSING" -> List.of("COMPLETE", "REJECT");
+            case "PROCESSING" -> RequestBusinessView.enrollmentCertificate(entity)
+                    ? List.of("PICKUP_READY", "COMPLETE", "REJECT") : List.of("COMPLETE", "REJECT");
             default -> List.of();
         };
     }

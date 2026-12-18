@@ -94,6 +94,17 @@ test('application detail honors labels, empty actions and independent confirmati
   assert.equal(page.data.detail.statusText,raw.statusLabel);
   assert.equal(page.data.detail.canCancel,false);
   assert.equal(page.data.detail.processNodes.find(step => step.current).title,raw.statusLabel);
+  raw = {flowType:'MANUAL', itemCode:'CERT-ENROLL', status:'PROCESSING', businessStatus:'READY_FOR_PICKUP',
+    statusLabel:'待领取', pickupLocation:'教务大厅', pickupTime:'工作日上午',
+    timeline:[{action:'ACCEPT'}, {action:'PICKUP_READY', comment:'领取地点已更新'}]};
+  await page.loadDetail();
+  assert.equal(page.data.detail.pickupLocation, '教务大厅');
+  assert.equal(page.data.detail.processNodes.find(step => step.current).title, '待领取');
+  assert.equal(page.data.detail.canConfirmWorkOrder, false);
+  raw.status = 'COMPLETED'; raw.businessStatus = 'COMPLETED'; raw.statusLabel = '已完成';
+  await page.loadDetail();
+  assert.equal(page.data.detail.processNodes.some(step => step.current), false);
+  assert.equal(page.data.detail.processNodes[2].title, '已通知领取');
   raw = {status:'PROCESSING',workOrder:{status:'PENDING_CONFIRMATION',orderId:8},availableActions:['REJECT_COMPLETION','URGE']};
   await page.loadDetail();
   assert.equal(page.data.detail.canConfirmWorkOrder,false);
