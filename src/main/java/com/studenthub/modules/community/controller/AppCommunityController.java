@@ -53,8 +53,20 @@ public class AppCommunityController {
 
     @GetMapping("/posts/{postId}")
     @Operation(summary = "查询帖子详情和评论", operationId = "getCommunityPostDetail")
-    public Result<CommunityPostDetailResponse> detail(@PathVariable Long postId) {
-        return Result.success(communityService.detail(currentUserProvider.requireCurrentUser(), postId));
+    public Result<CommunityPostDetailResponse> detail(@PathVariable Long postId,
+            @RequestParam(defaultValue = "true") boolean includeComments) {
+        return Result.success(communityService.detail(currentUserProvider.requireCurrentUser(), postId, includeComments));
+    }
+
+    @GetMapping("/posts/{postId}/comments")
+    @Operation(summary = "分页查询顶层评论或指定评论的直接回复", operationId = "pageCommunityComments")
+    public Result<PageResult<CommunityCommentResponse>> comments(@PathVariable Long postId,
+            @RequestParam(required = false) Long parentCommentId,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "20") int pageSize,
+            @RequestParam(defaultValue = "hot") String sort) {
+        return Result.success(communityService.pageComments(currentUserProvider.requireCurrentUser(),
+                postId, parentCommentId, pageNum, pageSize, sort));
     }
 
     @GetMapping("/posts/share/{slug}")

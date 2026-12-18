@@ -163,3 +163,38 @@ test('home shows the priority request and retains it only on a failed refresh fo
   await previous;
   assert.equal(page.data.latestRequest, null);
 });
+
+test('comment paging ignores stale sort results, retries the same page and nests direct replies', async () => {
+  let page, release, fail = true;
+  const api = {
+    getCommunityPost: async () => ({post: {postId: '123', commentCount: 103}}),
+    async pageCommunityComments(id, query) {
+      assert.equal(id, '123');
+      if (query.sort === 'hot') return new Promise(resolve => { release = resolve; });
+      if (query.parentCommentId) return {records: [{commentId:'33', parentCommentId:'2'}], total: 1};
+      if (query.pageNum === 1) return {records:[{commentId:'2', replyCount:1}], total:2, pageSize:1};
+      assert.equal(query.pageNum, 2);
+      if (fail) { fail = false; throw Error('offline'); }
+      return {records:[{commentId:'3'}], total:2, pageSize:1};
+    }
+  };
+  new Script(read('pages/community/detail.js')).runInNewContext({
+    getApp: () => ({}), Page(p) { page = p; },
+    require: key => key.endsWith('/api') ? api : {formatTime: () => '', resourceUrl: v => v, thumbnailUrl: v => v}
+  });
+  page.setData = patch => Object.assign(page.data, patch);
+  page.onLoad({id:'123'});
+  const old = page.loadDetail();
+  await new Promise(resolve => setImmediate(resolve));
+  await page.setCommentSort({currentTarget: {dataset: {sort: 'desc'}}});
+  release({records:[{commentId:'stale'}], total:1});
+  await old;
+  assert.equal(page.data.comments[0].commentId,'2');
+  await page.expandReplies({currentTarget:{dataset:{id:'2'}}});
+  await page.onReachBottom();
+  assert.equal(page.data.commentFailed, true);
+  await Promise.all([page.loadMore(), page.loadMore()]);
+  assert.deepEqual(Array.from(page.data.comments, c => c.commentId), ['2','33','3']);
+  assert.equal(page.data.hasMore, false);
+  assert.equal(page.data.commentFailed, false);
+});

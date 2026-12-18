@@ -124,11 +124,14 @@ class CommunityPost {
   }
 }
 
+typedef CommentPage = ({List<CommunityComment> records, int total, int pageSize});
+
 /// 帖子评论模型
 class CommunityComment {
   final String id;
   /// 楼中楼回复的父评论 ID；顶层评论为 null
   final String? parentCommentId;
+  final int replyCount;
   final String authorName;
   final Color avatarBgColor;
   final String? avatarPath;
@@ -148,6 +151,7 @@ class CommunityComment {
   const CommunityComment({
     required this.id,
     this.parentCommentId,
+    this.replyCount = 0,
     required this.authorName,
     this.avatarBgColor = const Color(0xFFF3E8FF),
     this.avatarPath,
@@ -172,6 +176,7 @@ class CommunityComment {
     return CommunityComment(
       id: id,
       parentCommentId: parentCommentId,
+      replyCount: replyCount,
       authorName: authorName,
       avatarBgColor: avatarBgColor,
       avatarPath: avatarPath,

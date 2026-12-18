@@ -330,6 +330,8 @@ class CommunityApi {
       id:
           m['commentId']?.toString() ??
           'comment_${DateTime.now().millisecondsSinceEpoch}',
+      parentCommentId: m['parentCommentId']?.toString(),
+      replyCount: int.tryParse(m['replyCount'].toString()) ?? 0,
       authorName: m['authorName']?.toString() ?? '同学',
       avatarPath: _absoluteUrl(m['avatarUrl']?.toString()),
       authorLevel: level,
@@ -915,9 +917,30 @@ class CommunityApi {
     return null;
   }
 
-  /// 查询帖子详情（抛 ApiException，供判断 404/已隐藏）
+  static Future<CommentPage> fetchComments(String postId, int page, String sort, String? parentId) =>
+      _instance.commentPage(postId, page, sort, parentId);
+
+  Future<CommentPage> commentPage(String postId, int page, String sort, String? parentId) async {
+    final uri = Uri(path: '/api/app/community/posts/$postId/comments', queryParameters: {
+      'pageNum': '$page', 'pageSize': parentId == null ? '20' : '10',
+      'sort': sort, 'parentCommentId': ?parentId,
+    });
+    final raw = await apiClient.get(uri.toString());
+    final data = raw is Map && raw['success'] == true ? raw['data'] : raw;
+    final rows = data['records'] as List;
+    final total = int.parse(data['total'].toString());
+    final size = int.parse(data['pageSize'].toString());
+    if (size <= 0 || total < 0) throw const FormatException('评论分页数据无效');
+    return (
+      records: rows.cast<Map<String, dynamic>>().map(_mapComment).toList(),
+      total: total, pageSize: size,
+    );
+  }
+
+  /// 详情页独立加载评论，通知跳转也只需要帖子本身。
   Future<Map<String, dynamic>?> fetchPostDetailRawOrThrow(String postId) async {
-    final res = await apiClient.get('/api/app/community/posts/$postId');
+    final res = await apiClient.get('/api/app/community/posts/$postId',
+        query: {'includeComments': false});
     if (res is Map<String, dynamic>) {
       if (res['success'] == true && res['data'] is Map<String, dynamic>) {
         return res['data'] as Map<String, dynamic>;

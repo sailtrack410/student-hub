@@ -6,24 +6,86 @@ const { uploadImage } = require('../../utils/request');
 const app = getApp();
 
 Page({
-  data: { post: null, comments: [], commentText: '', submitting: false, commentSort: 'hot', commentImages: [], replyTarget: null, expandedReplies: {}, expandedContents: {} },
+  data: { post: null, comments: [], commentText: '', submitting: false, commentSort: 'hot', commentImages: [], replyTarget: null, hasMore: false, loading: false, loadFailed: false, expandedContents: {} },
 
   onLoad(options) { this.postId = options.id; },
   onShow() { if (app.ensureLogin()) this.loadDetail(); },
 
   async loadDetail() {
+    const requestId = this.detailRequest = (this.detailRequest || 0) + 1;
+    this.setData({ loadFailed: false });
     try {
       const detail = await api.getCommunityPost(this.postId);
-      const post = this.formatPost(detail.post);
-      const comments = (detail.comments || []).map((item) => Object.assign({}, item, {
+      if (requestId !== this.detailRequest) return;
+      this.setData({ post: this.formatPost(detail.post) });
+      await this.resetComments();
+    } catch (error) {
+      if (requestId === this.detailRequest) this.setData({ loadFailed: true });
+    }
+  },
+
+  resetComments() {
+    this.pages = new Map();
+    this.setData({ comments: [], expandedContents: {}, hasMore: false });
+    return this.loadComments();
+  },
+
+  onReachBottom() { if (this.data.hasMore) return this.loadComments(); },
+  loadMore() { return this.loadComments(); },
+  expandReplies(event) { return this.loadComments(event.currentTarget.dataset.id); },
+
+  async loadComments(parentCommentId) {
+    const pages = this.pages;
+    const key = String(parentCommentId || 'root');
+    const page = pages.get(key) || { next: 1, more: true, rows: [] };
+    if (page.loading || !page.more) return;
+    pages.set(key, page);
+    page.loading = true;
+    page.failed = false;
+    this.renderComments();
+    try {
+      const pageSize = parentCommentId ? 10 : 20;
+      const result = await api.pageCommunityComments(this.postId, {
+        parentCommentId, sort: this.data.commentSort, pageNum: page.next, pageSize
+      });
+      if (this.pages !== pages) return;
+      if (!Array.isArray(result.records) || result.total == null) throw Error('评论数据不完整');
+      const seen = new Set(page.rows.map(row => String(row.commentId)));
+      const rows = result.records.filter(row => !seen.has(String(row.commentId))).map(item => ({
+        ...item,
         avatarSrc: item.avatarUrl ? resourceUrl(item.avatarUrl) : `${config.assetBaseUrl}/mascot/mascot-avatar.jpg`,
         imageUrls: (item.imageUrls || []).map(resourceUrl),
         thumbnailUrls: (item.thumbnailUrls || []).map(resourceUrl),
-        createdAtText: format.formatTime(item.createdAt)
+        createdAtText: format.formatTime(item.createdAt), longText: this.isLongComment(item.content)
       }));
-      this.allComments = comments;
-      this.setData({ post, comments: this.buildCommentList() });
-    } catch (error) {}
+      page.rows.push(...rows);
+      page.remaining = Math.max(0, Number(result.total) - page.next * Number(result.pageSize || pageSize));
+      page.more = result.records.length > 0 && page.remaining > 0;
+      page.next++;
+    } catch (error) {
+      page.failed = true;
+    } finally {
+      page.loading = false;
+      if (this.pages === pages) this.renderComments();
+    }
+  },
+
+  renderComments() {
+    const root = this.pages.get('root');
+    const comments = [];
+    const append = row => {
+      const id = String(row.commentId);
+      comments.push({ ...row, expanded: !!this.data.expandedContents[id] });
+      const replies = this.pages.get(id);
+      if (replies) replies.rows.forEach(append);
+      if (replies ? replies.more : row.replyCount > 0) {
+        comments.push({ commentId: `more-${id}`, isMoreReplies: true, parentCommentId: id,
+          loading: replies && replies.loading, failed: replies && replies.failed,
+          hiddenReplyCount: (replies && replies.remaining) || row.replyCount });
+      }
+    };
+    root.rows.forEach(append);
+    this.setData({ comments, hasMore: root.more, loading: root.loading, commentFailed: root.failed });
   },
 
   formatPost(post) {
@@ -39,33 +101,6 @@ Page({
 
   onCommentInput(event) { this.setData({ commentText: event.detail.value }); },
 
-  sortComments(comments) {
-    const list = (comments || []).slice();
-    if (this.data.commentSort === 'asc') return list.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-    if (this.data.commentSort === 'desc') return list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    return list.sort((a, b) => (b.likeCount || 0) - (a.likeCount || 0) || new Date(a.createdAt) - new Date(b.createdAt));
-  },
-
-  buildCommentList() {
-    const all = this.allComments || [];
-    const roots = this.sortComments(all.filter((item) => !item.parentCommentId));
-    const childrenOf = (parentId) => this.sortComments(all.filter((item) => String(item.parentCommentId) === String(parentId)));
-    const result = [];
-    roots.forEach((root) => {
-      result.push(Object.assign({}, root, { longText: this.isLongComment(root.content), expanded: !!this.data.expandedContents[root.commentId] }));
-      const replies = childrenOf(root.commentId);
-      const expanded = !!this.data.expandedReplies[root.commentId];
-      const visible = expanded ? replies : replies.slice(0, 3);
-      const appendReply = (reply, depth) => {
-        result.push(Object.assign({}, reply, { longText: this.isLongComment(reply.content), expanded: !!this.data.expandedContents[reply.commentId], replyDepth: depth }));
-        childrenOf(reply.commentId).forEach((child) => appendReply(child, depth + 1));
-      };
-      visible.forEach((reply) => appendReply(reply, 1));
-      if (replies.length > 3 && !expanded) result.push({ commentId: `more-${root.commentId}`, isMoreReplies: true, parentCommentId: root.commentId, hiddenReplyCount: replies.length - 3 });
-    });
-    return result;
-  },
-
   isLongComment(content) {
     const text = String(content || '');
     return text.split('\n').length > 5 || text.length > 180;
@@ -74,13 +109,9 @@ Page({
   setCommentSort(event) {
     const commentSort = event.currentTarget.dataset.sort;
     if (!['hot', 'asc', 'desc'].includes(commentSort)) return;
-    this.setData({ commentSort }, () => this.setData({ comments: this.buildCommentList() }));
-  },
-
-  expandReplies(event) {
-    const parentCommentId = event.currentTarget.dataset.id;
-    const expandedReplies = Object.assign({}, this.data.expandedReplies, { [parentCommentId]: true });
-    this.setData({ expandedReplies, comments: this.buildCommentList() });
+    if (this.data.commentSort === commentSort) return;
+    this.setData({ commentSort });
+    return this.resetComments();
   },
 
   toggleCommentContent(event) {
@@ -93,7 +124,6 @@ Page({
   replyComment(event) {
     const comment = this.data.comments[Number(event.currentTarget.dataset.index)];
     if (!comment || comment.isMoreReplies) return;
-    if (!comment) return;
     this.setData({ replyTarget: comment, commentText: `@${comment.authorName} ` });
   },
 
@@ -123,20 +153,17 @@ Page({
   },
 
   async toggleCommentLike(event) {
-    const index = Number(event.currentTarget.dataset.index);
+    const pages = this.pages;
     try {
       const updated = await api.likeCommunityComment(event.currentTarget.dataset.id);
-      this.allComments = (this.allComments || []).map((item) => item.commentId === updated.commentId ? Object.assign({}, item, updated) : item);
-      this.setData({ comments: this.buildCommentList() });
-    } catch (error) {}
-  },
-
-  async pinComment(event) {
-    try {
-      const updated = await api.pinCommunityComment(event.currentTarget.dataset.id);
-      this.allComments = (this.allComments || []).map((item) => Object.assign({}, item, { pinned: item.commentId === updated.commentId ? updated.pinned : false }));
-      this.setData({ comments: this.buildCommentList() });
-    } catch (error) {}
+      if (this.pages !== pages) return;
+      const page = pages.get(String(updated.parentCommentId || 'root'));
+      const row = page && page.rows.find(item => String(item.commentId) === String(updated.commentId));
+      if (row) {
+        Object.assign(row, { liked: updated.liked, likeCount: updated.likeCount });
+        this.renderComments();
+      }
+    } catch (error) { wx.showToast({ title: '点赞失败', icon: 'none' }); }
   },
 
   onCommentLongPress(event) {

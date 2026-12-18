@@ -10,7 +10,12 @@ public interface CommunityService {
     List<CommunitySectionResponse> sections(Long campusId);
     List<CommunityTopicResponse> hotTopics(Long campusId);
     PageResult<CommunityPostResponse> pagePosts(AuthenticatedUser user, Long sectionId, String keyword, long pageNum, long pageSize, String sort);
-    CommunityPostDetailResponse detail(AuthenticatedUser user, Long postId);
+    default CommunityPostDetailResponse detail(AuthenticatedUser user, Long postId) {
+        return detail(user, postId, true);
+    }
+    CommunityPostDetailResponse detail(AuthenticatedUser user, Long postId, boolean includeComments);
+    PageResult<CommunityCommentResponse> pageComments(AuthenticatedUser user, Long postId, Long parentId,
+                                                       int pageNum, int pageSize, String sort);
     CommunityPostResponse publish(AuthenticatedUser user, CreateCommunityPostRequest request);
 
     /**
