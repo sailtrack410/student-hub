@@ -1,6 +1,5 @@
 package com.studenthub.modules.home.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.studenthub.modules.home.controller.dto.HomeDashboardResponse;
 import com.studenthub.modules.home.mapper.CampusNameMapper;
 import com.studenthub.modules.home.service.HomeDashboardService;
@@ -10,10 +9,8 @@ import com.studenthub.modules.schedule.controller.dto.ScheduleNextCourseResponse
 import com.studenthub.modules.schedule.service.ScheduleService;
 import com.studenthub.modules.screen.controller.dto.AppAnnouncementResponse;
 import com.studenthub.modules.screen.service.ScreenAdminService;
-import com.studenthub.modules.servicerequest.entity.ServiceRequestEntity;
+import com.studenthub.modules.servicerequest.service.RequestBusinessView;
 import com.studenthub.modules.servicerequest.mapper.ServiceRequestMapper;
-import com.studenthub.modules.workorder.entity.WorkOrderEntity;
-import com.studenthub.modules.workorder.mapper.WorkOrderMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -21,13 +18,13 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.TextStyle;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 /**
  * 首页 BFF 实现（API需求清单 4.1）：所有子块独立兜底，单项异常不影响整体返回。
- * 聚合源：课表 nextCourse（已含周次）、APP 渠道最新 1 条公告、最新进行中申请（SUBMITTED/PROCESSING）、
+ * 聚合源：课表 nextCourse（已含周次）、APP 渠道最新 1 条公告、优先待验收和临近截止的申请、
  * 消息中心未读汇总。
  */
 @Slf4j
@@ -35,25 +32,40 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class HomeDashboardServiceImpl implements HomeDashboardService {
 
-    private static final Set<String> IN_PROGRESS_STATUSES = Set.of("SUBMITTED", "PROCESSING");
-
     private final CampusNameMapper campusNameMapper;
     private final ScheduleService scheduleService;
     private final ScreenAdminService screenAdminService;
     private final ServiceRequestMapper serviceRequestMapper;
-    private final WorkOrderMapper workOrderMapper;
     private final InboxService inboxService;
 
     @Override
     public HomeDashboardResponse dashboard(AuthenticatedUser user) {
         LocalDate today = LocalDate.now();
-        return new HomeDashboardResponse(
-                greeting(user),
-                academicInfo(user, today),
-                nextSchedule(user),
-                latestAnnouncement(),
-                inProgressRequest(user),
-                unreadCount(user));
+        List<String> unavailable = new ArrayList<>();
+        ScheduleNextCourseResponse schedule = null;
+        try {
+            schedule = scheduleService.nextCourse(user);
+        } catch (RuntimeException exception) {
+            unavailable.add("schedule");
+            log.warn("首页 BFF 课程查询失败: {}", exception.getMessage());
+        }
+        HomeDashboardResponse.InProgressRequest request = null;
+        try {
+            request = inProgressRequest(user);
+        } catch (RuntimeException exception) {
+            unavailable.add("requests");
+            log.warn("首页 BFF 申请查询失败: {}", exception.getMessage());
+        }
+        long unread = 0;
+        try {
+            unread = inboxService.categorySummary(user).totalUnread();
+        } catch (RuntimeException exception) {
+            unavailable.add("unread");
+            log.warn("首页 BFF 未读数查询失败: {}", exception.getMessage());
+        }
+        return new HomeDashboardResponse(greeting(user),
+                academicInfo(user, today, schedule == null ? 0 : schedule.week()),
+                nextSchedule(schedule), latestAnnouncement(), request, unread, List.copyOf(unavailable));
     }
 
     private String greeting(AuthenticatedUser user) {
@@ -62,7 +74,7 @@ public class HomeDashboardServiceImpl implements HomeDashboardService {
         return period + "，" + user.displayName();
     }
 
-    private HomeDashboardResponse.AcademicInfo academicInfo(AuthenticatedUser user, LocalDate today) {
+    private HomeDashboardResponse.AcademicInfo academicInfo(AuthenticatedUser user, LocalDate today, int week) {
         String campusName = null;
         try {
             campusName = campusNameMapper.nameOf(user.campusId());
@@ -71,31 +83,17 @@ public class HomeDashboardServiceImpl implements HomeDashboardService {
         }
         String weekDay = today.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.CHINA)
                 .replace("星期", "周");
-        int week = 0;
-        try {
-            week = scheduleService.nextCourse(user).week();
-        } catch (RuntimeException exception) {
-            log.warn("首页 BFF 周次查询失败: {}", exception.getMessage());
-        }
         String formatted = (campusName == null ? "" : campusName + " · ") + weekDay
                 + (week > 0 ? " 第" + week + "周" : "");
         return new HomeDashboardResponse.AcademicInfo(campusName, weekDay, week, formatted);
     }
 
-    private HomeDashboardResponse.NextSchedule nextSchedule(AuthenticatedUser user) {
-        try {
-            ScheduleNextCourseResponse next = scheduleService.nextCourse(user);
-            ScheduleNextCourseResponse.CourseView view = next.current() != null ? next.current() : next.next();
-            if (!next.hasCourse() || view == null) {
-                return null;
-            }
-            boolean ongoing = next.current() != null;
-            return new HomeDashboardResponse.NextSchedule(view.courseName(), view.teacher(), view.location(),
-                    view.startSection(), view.endSection(), view.timeRange(), ongoing ? "ONGOING" : "UPCOMING");
-        } catch (RuntimeException exception) {
-            log.warn("首页 BFF 下一节课查询失败: {}", exception.getMessage());
-            return null;
-        }
+    private HomeDashboardResponse.NextSchedule nextSchedule(ScheduleNextCourseResponse next) {
+        if (next == null || !next.hasCourse()) return null;
+        ScheduleNextCourseResponse.CourseView view = next.current() != null ? next.current() : next.next();
+        if (view == null) return null;
+        return new HomeDashboardResponse.NextSchedule(view.courseName(), view.teacher(), view.location(),
+                view.startSection(), view.endSection(), view.timeRange(), next.current() != null ? "ONGOING" : "UPCOMING");
     }
 
     private HomeDashboardResponse.AnnouncementCard latestAnnouncement() {
@@ -114,35 +112,14 @@ public class HomeDashboardServiceImpl implements HomeDashboardService {
     }
 
     private HomeDashboardResponse.InProgressRequest inProgressRequest(AuthenticatedUser user) {
-        List<ServiceRequestEntity> rows = serviceRequestMapper.selectList(
-                new LambdaQueryWrapper<ServiceRequestEntity>()
-                        .eq(ServiceRequestEntity::getRequesterId, user.userId())
-                        .in(ServiceRequestEntity::getStatus, IN_PROGRESS_STATUSES)
-                        .orderByDesc(ServiceRequestEntity::getSubmittedAt)
-                        .last("LIMIT 1"));
-        if (rows.isEmpty()) {
-            return null;
-        }
-        ServiceRequestEntity request = rows.get(0);
-        WorkOrderEntity order = com.studenthub.modules.servicerequest.service.RequestBusinessView.repair(request)
-                ? workOrderMapper.findByRequestId(request.getId()) : null;
-        if (order != null && Boolean.TRUE.equals(order.getFlowArchived())) order = null;
-        return new HomeDashboardResponse.InProgressRequest(request.getId(),
-                order == null ? null : order.getOrderNo(),
-                request.getItemName() == null ? request.getTitle() : request.getItemName(),
-                request.getStatus(),
+        var request = serviceRequestMapper.homeRequest(user.userId());
+        if (request == null) return null;
+        String orderStatus = request.getOrderStatus();
+        return new HomeDashboardResponse.InProgressRequest(request.getId(), request.getOrderNo(),
+                request.getItemName() == null ? request.getTitle() : request.getItemName(), request.getStatus(),
                 request.getSubmittedAt() == null ? null : request.getSubmittedAt().toString(),
-                com.studenthub.modules.servicerequest.service.RequestBusinessView.flowType(request),
-                com.studenthub.modules.servicerequest.service.RequestBusinessView.status(request, order == null ? null : order.getStatus()),
-                com.studenthub.modules.servicerequest.service.RequestBusinessView.label(request, order == null ? null : order.getStatus()));
-    }
-
-    private long unreadCount(AuthenticatedUser user) {
-        try {
-            return inboxService.categorySummary(user).totalUnread();
-        } catch (RuntimeException exception) {
-            log.warn("首页 BFF 未读数查询失败: {}", exception.getMessage());
-            return 0;
-        }
+                RequestBusinessView.flowType(request), RequestBusinessView.status(request, orderStatus),
+                RequestBusinessView.label(request, orderStatus), RequestBusinessView.actions(request, orderStatus, false),
+                request.getDueAt());
     }
 }

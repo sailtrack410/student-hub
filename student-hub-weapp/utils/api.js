@@ -31,6 +31,8 @@ module.exports = {
   getCatalog: () => request({ url: '/api/app/services' }),
   getServiceItem: (itemId) => request({ url: `/api/app/services/${itemId}` }),
 
+  getHomeDashboard: () => request({ url: '/api/app/home/dashboard', silent: true }),
+
   // 服务申请
   submitRequest: (data, idempotencyKey) =>
     request({
@@ -51,6 +53,7 @@ module.exports = {
     request({ url: `/api/app/service-requests/${requestId}/evaluation`, method: 'POST', data }),
 
   // 通知
+  resolveNotificationTarget: (id) => request({ url: `/api/app/notifications/${id}/target` }),
   pageNotifications: (query) => request({ url: '/api/app/notifications', data: query }),
   unreadCount: (communityOnly) => request({ url: '/api/app/notifications/unread-count', data: communityOnly ? { communityOnly: true } : {}, silent: true }),
   markNotificationRead: (id) => request({ url: `/api/app/notifications/${id}/read`, method: 'POST', silent: true }),

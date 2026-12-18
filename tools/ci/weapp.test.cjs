@@ -104,3 +104,62 @@ test('application detail honors labels, empty actions and independent confirmati
   raw = {status:'SUBMITTED'}; await page.loadDetail();
   assert.equal(page.data.detail.canCancel,true);
 });
+
+test('notification opens the resolved request, keeps long IDs and leaves missing targets unread', async () => {
+  const events = [];
+  let page, missing = false;
+  const api = {
+    resolveNotificationTarget: async id => {
+      events.push(`resolve:${id}`);
+      if (missing) throw Error('不可用');
+      return {type: 'SERVICE_REQUEST', id: '2118571337790509058'};
+    },
+    markNotificationRead: async id => events.push(`read:${id}`)
+  };
+  new Script(read('pages/notification/list.js')).runInNewContext({
+    getApp: () => ({refreshCommunityUnread() {}}),
+    Page(definition) { page = definition; },
+    require: () => api,
+    wx: {navigateTo: ({url}) => events.push(url), showToast() {}}
+  });
+  page.setData = patch => Object.assign(page.data, patch);
+  page.data.records = [1,2].map(id => ({notificationId:String(id), unread:true, relatedType:'WORK_ORDER', relatedId:'9'}));
+  await page.onItemTap({currentTarget:{dataset:{index:0}}});
+  assert.deepEqual(events, ['resolve:1', 'read:1', '/pages/request/detail?id=2118571337790509058']);
+  missing = true;
+  await page.onItemTap({currentTarget:{dataset:{index:1}}});
+  assert.deepEqual(events.slice(3), ['resolve:2']);
+});
+
+test('home shows the priority request and retains it only on a failed refresh for the same user', async () => {
+  let page, response;
+  const app = {isLoggedIn: () => true, globalData: {user: {userId:'student'}}};
+  const routes = [];
+  new Script(read('pages/home/index.js')).runInNewContext({
+    getApp: () => app,
+    Page(definition) { page = definition; },
+    require: name => name.endsWith('/format') ? require(path.join(root,'utils/format.js'))
+      : {getHomeDashboard: async () => response},
+    wx: {navigateTo: ({url}) => routes.push(url)}
+  });
+  page.setData = patch => Object.assign(page.data, patch);
+  page.requestOwner = 'student';
+  response = {inProgressRequest: {requestId:'101', currentStatus:'PROCESSING', statusLabel:'待验收', itemName:'报修'}};
+  await page.loadLatestRequest();
+  assert.equal(page.data.latestRequest.statusText, '待验收');
+  page.goRequestDetail();
+  assert.deepEqual(routes, ['/pages/request/detail?id=101']);
+  response = {unavailableSections:['requests']};
+  await page.loadLatestRequest();
+  assert.equal(page.data.requestFailed,true);
+  assert.equal(page.data.latestRequest.requestId,'101');
+  response = {inProgressRequest:null};
+  await page.loadLatestRequest();
+  assert.equal(page.data.latestRequest,null);
+  assert.equal(page.data.requestFailed,false);
+  response = {inProgressRequest: {requestId:'102', statusLabel:'待审批'}};
+  const previous = page.loadLatestRequest();
+  app.globalData.user = {userId:'other'};
+  await previous;
+  assert.equal(page.data.latestRequest, null);
+});

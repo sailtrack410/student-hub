@@ -2,10 +2,13 @@ package com.studenthub.modules.servicerequest.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.studenthub.modules.servicerequest.entity.ServiceRequestEntity;
+import lombok.Getter;
+import lombok.Setter;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Mapper
@@ -39,4 +42,25 @@ public interface ServiceRequestMapper extends BaseMapper<ServiceRequestEntity> {
     List<ServiceRequestEntity> pageMyRequests(@Param("userId") Long userId, @Param("status") String status,
                                               @Param("groupCode") String groupCode,
                                               @Param("limit") int limit, @Param("offset") long offset);
+
+    @Getter
+    @Setter
+    class HomeRequest extends ServiceRequestEntity {
+        private String orderNo;
+        private String orderStatus;
+        private LocalDateTime dueAt;
+    }
+
+    // 验收需要学生处理。撤回和催办是可选操作，不提高优先级。
+    @Select("""
+            SELECT r.id, r.item_name, r.title, r.flow_type, r.status, r.submitted_at, r.leave_cancel_at,
+                   w.order_no, w.status AS order_status, COALESCE(w.due_at, r.leave_end_at) AS due_at
+            """ + WITH_ACTIVE_ORDER + """
+              AND r.status IN ('SUBMITTED', 'PROCESSING') AND r.leave_cancel_at IS NULL
+            ORDER BY CASE WHEN w.status = 'PENDING_CONFIRMATION' THEN 0 ELSE 1 END,
+                     CASE WHEN COALESCE(w.due_at, r.leave_end_at) IS NULL THEN 1 ELSE 0 END,
+                     COALESCE(w.due_at, r.leave_end_at), r.submitted_at DESC, r.id DESC
+            LIMIT 1
+            """)
+    HomeRequest homeRequest(@Param("userId") Long userId);
 }

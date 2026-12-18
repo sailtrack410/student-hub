@@ -7,6 +7,7 @@ class HomeDashboardData {
   final HomeAnnouncementModel? announcement;
   final HomeInProgressRequestModel? inProgressRequest;
   final int unreadMessageCount;
+  final Set<String> unavailableSections;
 
   const HomeDashboardData({
     required this.greeting,
@@ -15,6 +16,7 @@ class HomeDashboardData {
     this.announcement,
     this.inProgressRequest,
     this.unreadMessageCount = 0,
+    this.unavailableSections = const {},
   });
 
   HomeDashboardData copyWith({int? unreadMessageCount}) {
@@ -25,12 +27,35 @@ class HomeDashboardData {
       announcement: announcement,
       inProgressRequest: inProgressRequest,
       unreadMessageCount: unreadMessageCount ?? this.unreadMessageCount,
+      unavailableSections: unavailableSections,
+    );
+  }
+
+  /// 仅复用明确标记为刷新失败的分区。成功返回 null 表示事项已处理或没有课程。
+  HomeDashboardData retainingFailedSections(HomeDashboardData? previous) {
+    if (previous == null || unavailableSections.isEmpty) return this;
+    final scheduleFailed = unavailableSections.contains('schedule');
+    return HomeDashboardData(
+      greeting: greeting,
+      academicInfo: scheduleFailed ? previous.academicInfo : academicInfo,
+      nextSchedule: scheduleFailed ? previous.nextSchedule : nextSchedule,
+      announcement: announcement,
+      inProgressRequest: unavailableSections.contains('requests')
+          ? previous.inProgressRequest
+          : inProgressRequest,
+      unreadMessageCount: unavailableSections.contains('unread')
+          ? previous.unreadMessageCount
+          : unreadMessageCount,
+      unavailableSections: unavailableSections,
     );
   }
 
   factory HomeDashboardData.fromJson(Map<String, dynamic> json) {
     return HomeDashboardData(
       greeting: json['greeting']?.toString() ?? '',
+      unavailableSections: (json['unavailableSections'] as List? ?? const [])
+          .whereType<String>()
+          .toSet(),
       academicInfo:
           json['academicInfo'] != null &&
               json['academicInfo'] is Map<String, dynamic>
@@ -181,6 +206,11 @@ class HomeInProgressRequestModel {
   final String? businessStatus;
   final String? statusLabel;
   final String? submittedAt;
+  final List<String>? availableActions;
+  final DateTime? dueAt;
+
+  bool get canConfirm => flowType == 'REPAIR' &&
+      (availableActions?.contains('CONFIRM') ?? (businessStatus == 'PENDING_CONFIRMATION'));
 
   const HomeInProgressRequestModel({
     required this.requestId,
@@ -191,6 +221,8 @@ class HomeInProgressRequestModel {
     this.businessStatus,
     this.statusLabel,
     this.submittedAt,
+    this.availableActions,
+    this.dueAt,
   });
 
   String get statusText {
@@ -221,6 +253,8 @@ class HomeInProgressRequestModel {
       businessStatus: json['businessStatus']?.toString(),
       statusLabel: json['statusLabel']?.toString(),
       submittedAt: json['submittedAt']?.toString(),
+      availableActions: (json['availableActions'] as List?)?.whereType<String>().toList(),
+      dueAt: DateTime.tryParse(json['dueAt']?.toString() ?? ''),
     );
   }
 }

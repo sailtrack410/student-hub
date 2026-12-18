@@ -8,6 +8,8 @@ Page({
     loggedIn: false,
     userName: '同学',
     latestRequest: null,
+    requestFailed: false,
+    requestLoading: false,
     hotItems: [],
     quickServices: [],
     scheduleBrief: '',
@@ -17,6 +19,12 @@ Page({
   onShow() {
     const loggedIn = app.isLoggedIn();
     const user = app.globalData.user;
+    const owner = loggedIn && user && (user.userId || user.id);
+    this.requestVersion = (this.requestVersion || 0) + 1;
+    if (!owner || owner !== this.requestOwner) {
+      this.setData({ latestRequest: null, requestFailed: false, requestLoading: false });
+    }
+    this.requestOwner = owner;
     const isLogistics = Boolean(user && (user.identityType === 'LOGISTICS'
       || (user.roles || []).indexOf('WORKER') >= 0));
     this.setData({
@@ -65,23 +73,39 @@ Page({
   },
 
   async loadLatestRequest() {
+    this.requestVersion = (this.requestVersion || 0) + 1;
+    const version = this.requestVersion;
+    const current = () => {
+      const user = app.globalData.user;
+      return version === this.requestVersion && app.isLoggedIn()
+        && this.requestOwner === (user && (user.userId || user.id));
+    };
+    this.setData({ requestLoading: true, requestFailed: false });
     try {
-      const page = await api.pageMyRequests({ pageNum: 1, pageSize: 1 });
-      const record = page.records && page.records[0];
-      if (!record) {
+      const home = await api.getHomeDashboard();
+      if (!current()) return;
+      if (!home || (home.unavailableSections || []).includes('requests')) {
+        this.setData({ requestFailed: true });
+        return;
+      }
+      const record = home.inProgressRequest;
+      if (!record || !record.requestId) {
         this.setData({ latestRequest: null });
         return;
       }
-      const status = format.requestStatus(record.status);
+      const status = format.requestStatus(record.currentStatus);
       this.setData({
         latestRequest: Object.assign({}, record, {
-          statusText: status.text,
+          title: record.itemName,
+          statusText: record.statusLabel || status.text,
           statusTheme: status.theme,
           submittedAtText: format.formatTime(record.submittedAt)
         })
       });
     } catch (error) {
-      // 首页进展卡加载失败不阻塞
+      if (current()) this.setData({ requestFailed: true });
+    } finally {
+      if (current()) this.setData({ requestLoading: false });
     }
   },
 

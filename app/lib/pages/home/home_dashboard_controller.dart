@@ -184,7 +184,10 @@ class HomeDashboardController extends ChangeNotifier {
     reloadPosts(),
     reloadAnnouncements(),
   ]);
-  Future<void> reloadDashboard() => _load(dashboard, gateway.dashboard);
+  Future<void> reloadDashboard() => _load(dashboard, () async {
+    final fresh = await gateway.dashboard();
+    return fresh?.retainingFailedSections(dashboard.data);
+  });
   Future<void> reloadServices() => _load(services, gateway.services);
   Future<void> reloadPosts() => _load(posts, gateway.posts);
   Future<void> reloadAnnouncements() =>

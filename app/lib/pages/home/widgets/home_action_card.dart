@@ -13,6 +13,7 @@ class HomeActionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = request;
     final title = current?.itemName ?? '完成教务认证';
+    final action = current == null ? '去认证' : current.canConfirm ? '去验收' : '查看进度';
     final orderNo = current?.orderNo?.trim();
     final subtitle = current == null
         ? '绑定后可查询完整课表与成绩'
@@ -21,6 +22,8 @@ class HomeActionCard extends StatelessWidget {
         : current.flowType == 'REPAIR'
         ? '${current.statusText} · 等待生成工单'
         : current.statusText;
+    final due = current?.dueAt;
+    final dueLabel = current?.flowType == 'LEAVE_APPROVAL' ? '请假结束' : '维修时限';
     final color = current == null ? AppColors.brand : const Color(0xFFB45309);
     final background = current == null
         ? AppColors.brandSoft
@@ -31,7 +34,7 @@ class HomeActionCard extends StatelessWidget {
         button: true,
         label: current == null
             ? '去完成教务认证'
-            : '$title，${current.statusText}，查看进度',
+            : '$title，${current.statusText}，$action',
         child: Material(
           color: background,
           borderRadius: BorderRadius.circular(14),
@@ -77,12 +80,20 @@ class HomeActionCard extends StatelessWidget {
                             height: AppTypography.summaryLineHeight,
                           ),
                         ),
+                        if (due != null && current?.canConfirm != true)
+                          Text(
+                            '$dueLabel ${due.month}月${due.day}日 ${TimeOfDay.fromDateTime(due).format(context)}',
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: AppTypography.metaSize,
+                            ),
+                          ),
                       ],
                     ),
                   ),
                   const SizedBox(width: AppSpacing.compactAvatarGap),
                   Text(
-                    current == null ? '去认证' : '查看进度',
+                    action,
                     style: TextStyle(
                       color: color,
                       fontSize: AppTypography.feedSummarySize,
