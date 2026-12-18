@@ -175,18 +175,6 @@
   },
   {
     "severity": "INFO",
-    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
-    "file": "lib/services/community_socket.dart",
-    "message": "Statements in an if should be enclosed in a block."
-  },
-  {
-    "severity": "INFO",
-    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
-    "file": "lib/services/community_socket.dart",
-    "message": "Statements in an if should be enclosed in a block."
-  },
-  {
-    "severity": "INFO",
     "code": "DEPRECATED_MEMBER_USE",
     "file": "lib/services/system_notification_web.dart",
     "message": "'dart:html' is deprecated and shouldn't be used. Use package:web and dart:js_interop instead."

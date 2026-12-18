@@ -47,7 +47,7 @@ class ServiceRequestFlowIntegrationTest {
     /** 报修拍照工作流要求图片行属于 worker 且为 image/*；test 存储为 local，只插 DB 行即可 */
     private long insertWorkerImage(long workerId, String name) {
         FileStorageEntity file = new FileStorageEntity();
-        file.setStorageKey("test/" + name + ".png");
+        file.setStorageKey("test/" + UUID.randomUUID() + "/" + name + ".png");
         file.setOriginalName(name + ".png");
         file.setContentType("image/png");
         file.setFileSize(1024L);
