@@ -82,7 +82,8 @@ module.exports = {
   communitySections: () => request({ url: '/api/app/community/sections', silent: true }),
   hotCommunityTopics: () => request({ url: '/api/app/community/topics/hot', silent: true }),
   pageCommunityPosts: (query) => request({ url: '/api/app/community/posts', data: query, silent: true }),
-  getCommunityPost: (postId) => request({ url: `/api/app/community/posts/${postId}`, silent: true }),
+  getCommunityPost: (postId) => request({ url: `/api/app/community/posts/${postId}`, data: { includeComments: false }, silent: true }),
+  pageCommunityComments: (postId, data) => request({ url: `/api/app/community/posts/${postId}/comments`, data, silent: true }),
   publishCommunityPost: (data) => request({ url: '/api/app/community/posts', method: 'POST', data }),
   commentCommunityPost: (postId, content, parentCommentId, imageFileIds) =>
     request({ url: `/api/app/community/posts/${postId}/comments`, method: 'POST', data: { content, parentCommentId, imageFileIds } }),

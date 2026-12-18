@@ -132,30 +132,59 @@ public class CommunityServiceImpl implements CommunityService {
     }
 
     @Override
-    public CommunityPostDetailResponse detail(AuthenticatedUser user, Long postId) {
+    public CommunityPostDetailResponse detail(AuthenticatedUser user, Long postId, boolean includeComments) {
         CommunityPostEntity post = requirePost(user, postId);
-        // 举报人对被举报评论不可见（与举报管理一致），其余人正常可见
-        String reportedByViewer = "SELECT target_id FROM community_report WHERE target_type = 'COMMENT' AND reporter_id = "
-                + user.userId();
-        List<CommunityCommentEntity> comments = commentMapper.selectList(new LambdaQueryWrapper<CommunityCommentEntity>()
+        // 旧客户端仍从详情取评论。分页客户端只取帖子，避免重复查作者、点赞和图片签名。
+        List<CommunityCommentResponse> comments = List.of();
+        if (includeComments) {
+            var rows = commentMapper.selectList(visibleComments(postId, user.userId())
+                    .orderByAsc(CommunityCommentEntity::getCreatedAt, CommunityCommentEntity::getId)
+                    .last("LIMIT 100"));
+            comments = commentResponses(rows, user.userId(), post);
+        }
+        return new CommunityPostDetailResponse(toPostResponse(post, user.userId()), comments);
+    }
+
+    private LambdaQueryWrapper<CommunityCommentEntity> visibleComments(Long postId, Long viewerId) {
+        return new LambdaQueryWrapper<CommunityCommentEntity>()
                 .eq(CommunityCommentEntity::getPostId, postId)
                 .eq(CommunityCommentEntity::getStatus, ENABLED)
-                .notInSql(CommunityCommentEntity::getId, reportedByViewer)
-                .orderByAsc(CommunityCommentEntity::getCreatedAt)
-                .last("LIMIT 100"));
-        // 批量组装评论（一屏最多 100 条 → 3 条 SQL），作者标记在 Map 重建时补
-        Map<Long, CommunityCommentResponse> byId = assembleComments(comments, user.userId());
-        List<CommunityCommentResponse> commentResponses = comments.stream()
-                .map(comment -> {
-                    CommunityCommentResponse base = byId.get(comment.getId());
-                    boolean isPostAuthor = post.getAuthorId() != null && post.getAuthorId().equals(comment.getAuthorId());
-                    return new CommunityCommentResponse(base.commentId(), base.parentCommentId(), base.authorId(),
-                            base.authorName(), base.authorLevel(), base.avatarUrl(), base.authorOfficial(), base.authorOfficialTitle(),
-                            base.content(), base.imageUrls(),
-                            base.thumbnailUrls(), base.likeCount(), base.weight(), base.liked(), base.pinned(),
-                            isPostAuthor, base.createdAt());
-                }).toList();
-        return new CommunityPostDetailResponse(toPostResponse(post, user.userId()), commentResponses);
+                .apply("id NOT IN (SELECT target_id FROM community_report WHERE target_type = 'COMMENT' AND reporter_id = {0})", viewerId);
+    }
+
+    @Override
+    public PageResult<CommunityCommentResponse> pageComments(AuthenticatedUser user, Long postId, Long parentId,
+                                                             int pageNum, int pageSize, String sort) {
+        var post = requirePost(user, postId);
+        var query = visibleComments(postId, user.userId());
+        if (parentId == null) {
+            query.isNull(CommunityCommentEntity::getParentCommentId);
+        } else {
+            if (!commentMapper.exists(visibleComments(postId, user.userId()).eq(CommunityCommentEntity::getId, parentId))) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "评论不存在或已下线");
+            }
+            query.eq(CommunityCommentEntity::getParentCommentId, parentId);
+        }
+        query.orderByDesc(CommunityCommentEntity::getPinned);
+        switch (sort.toLowerCase(java.util.Locale.ROOT)) {
+            case "hot" -> query.orderByDesc(CommunityCommentEntity::getWeight,
+                    CommunityCommentEntity::getCreatedAt, CommunityCommentEntity::getId);
+            case "asc" -> query.orderByAsc(CommunityCommentEntity::getCreatedAt, CommunityCommentEntity::getId);
+            case "desc" -> query.orderByDesc(CommunityCommentEntity::getCreatedAt, CommunityCommentEntity::getId);
+            default -> throw new BusinessException(ErrorCode.INVALID_PARAMETER, "评论排序方式无效");
+        }
+        var page = commentMapper.selectPage(new Page<>(Math.max(1, pageNum), Math.max(1, Math.min(50, pageSize))), query);
+        return PageResult.of(page.getCurrent(), page.getSize(), page.getTotal(),
+                commentResponses(page.getRecords(), user.userId(), post));
+    }
+
+    private List<CommunityCommentResponse> commentResponses(List<CommunityCommentEntity> comments,
+                                                            Long viewerId, CommunityPostEntity post) {
+        if (comments.isEmpty()) return List.of();
+        var counts = commentMapper.countReplies(post.getId(), viewerId,
+                comments.stream().map(CommunityCommentEntity::getId).toList()).stream()
+                .collect(Collectors.toMap(CommunityCommentMapper.ReplyCount::parentId, CommunityCommentMapper.ReplyCount::total));
+        return assembleComments(comments, viewerId, post.getAuthorId(), counts).values().stream().toList();
     }
 
     @Override
@@ -600,13 +629,7 @@ public class CommunityServiceImpl implements CommunityService {
 
     /** 单条评论组装：postAuthorId 语义保留（作者标记） */
     private CommunityCommentResponse toCommentResponse(CommunityCommentEntity comment, Long viewerId, Long postAuthorId) {
-        CommunityCommentResponse response = assembleComments(List.of(comment), viewerId).get(comment.getId());
-        boolean isPostAuthor = postAuthorId != null && postAuthorId.equals(comment.getAuthorId());
-        return new CommunityCommentResponse(response.commentId(), response.parentCommentId(), response.authorId(),
-                response.authorName(), response.authorLevel(), response.avatarUrl(), response.authorOfficial(), response.authorOfficialTitle(),
-                response.content(), response.imageUrls(),
-                response.thumbnailUrls(), response.likeCount(), response.weight(), response.liked(), response.pinned(),
-                isPostAuthor, response.createdAt());
+        return assembleComments(List.of(comment), viewerId, postAuthorId, Map.of()).get(comment.getId());
     }
 
     /**
@@ -692,7 +715,8 @@ public class CommunityServiceImpl implements CommunityService {
     }
 
     /** 批量组装评论：同样 4 条；返回按评论 ID 索引，供调用点按序取用 */
-    private Map<Long, CommunityCommentResponse> assembleComments(List<CommunityCommentEntity> comments, Long viewerId) {
+    private Map<Long, CommunityCommentResponse> assembleComments(List<CommunityCommentEntity> comments,
+            Long viewerId, Long postAuthorId, Map<Long, Long> replyCounts) {
         if (comments.isEmpty()) {
             return Map.of();
         }
@@ -724,7 +748,8 @@ public class CommunityServiceImpl implements CommunityService {
                     comment.getWeight() == null ? 0 : comment.getWeight(),
                     likedCommentIds.contains(comment.getId()),
                     comment.getPinned() != null && comment.getPinned() == 1,
-                    false, comment.getCreatedAt()));
+                    postAuthorId != null && postAuthorId.equals(comment.getAuthorId()), comment.getCreatedAt(),
+                    replyCounts.getOrDefault(comment.getId(), 0L)));
         }
         return result;
     }

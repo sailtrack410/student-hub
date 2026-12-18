@@ -136,6 +136,59 @@ class CommunityLikeCountIntegrationTest {
         assertEquals(0, unliked.path("likeCount").asInt(), "评论取消后计数应为 0");
     }
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void longThreadsPageRootsAndRepliesIndependently() throws Exception {
+        String token = login(AUTHOR);
+        JsonNode post = ok(postJson(token, "/api/app/community/posts", Map.of(
+                "sectionId", 6001, "content", "长帖评论分页")));
+        long author = post.path("authorId").asLong();
+        long id = post.path("postId").asLong();
+        String path = "/api/app/community/posts/" + id;
+        for (int i = 1; i <= 110; i++) {
+            jdbc.update("""
+                    INSERT INTO community_comment (id,post_id,author_id,content,created_at,updated_at,
+                        created_by,updated_by,parent_comment_id,pinned,weight,status)
+                    VALUES (?,?,?,?,'2026-01-01 12:00:00',CURRENT_TIMESTAMP,?,?,?,?,?,?)
+                    """, 820000+i, id, author, "评论"+i, author, author,
+                    i <= 105 ? null : Long.valueOf(i == 110 ? 820106 : 820001),
+                    i == 1 ? 1 : 0, i == 104 ? 99 : 0, i == 108 ? "HIDDEN" : "ENABLED");
+        }
+        jdbc.update("""
+                INSERT INTO community_report (id,campus_id,reporter_id,target_type,target_id,reason_code,
+                    created_at,updated_at,created_by,updated_by)
+                VALUES (820222,1,?,'COMMENT',820109,'OTHER',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,?)
+                """, author, author, author);
+        String comments = path + "/comments";
+        JsonNode hot = ok(getJson(token, comments, Map.of("sort", "hot", "pageSize", "2")));
+        assertEquals(105, hot.path("total").asInt());
+        assertEquals(2, hot.path("records").size());
+        JsonNode first = hot.path("records").get(0);
+        assertEquals(820001L, first.path("commentId").asLong());
+        assertTrue(first.path("author").asBoolean());
+        assertEquals(2, first.path("replyCount").asInt());
+        assertEquals(820104L, hot.path("records").get(1).path("commentId").asLong());
+        JsonNode latest = ok(getJson(token, comments, Map.of("sort", "desc", "pageSize", "2")));
+        assertEquals(820105L, latest.path("records").get(1).path("commentId").asLong());
+        JsonNode tail = ok(getJson(token, comments, Map.of("sort", "asc", "pageNum", "6", "pageSize", "20")));
+        assertEquals(5, tail.path("records").size());
+        assertEquals(820101L, tail.path("records").get(0).path("commentId").asLong());
+        JsonNode replies = ok(getJson(token, comments, Map.of("parentCommentId", "820001", "pageSize", "1", "pageNum", "2", "sort", "asc")));
+        assertEquals(2, replies.path("total").asInt());
+        assertEquals(820107L, replies.path("records").get(0).path("commentId").asLong());
+        assertEquals(820110L, ok(getJson(token, comments, Map.of("parentCommentId", "820106")))
+                .path("records").get(0).path("commentId").asLong());
+        assertEquals(50, ok(getJson(token, comments, Map.of("pageSize", "999"))).path("records").size());
+        assertTrue(ok(getJson(token, path, Map.of("includeComments", "false"))).path("comments").isEmpty());
+        assertEquals(100, ok(getJson(token, path, Map.of())).path("comments").size());
+        for (String parent : java.util.List.of("820108", "820109", "999999")) {
+            call(get(comments).param("parentCommentId", parent).header("Authorization", "Bearer " + token), 404);
+        }
+    }
+
     // ---------- 脚手架（与 CommunityAdsIntegrationTest 同款） ----------
 
     private JsonNode ok(JsonNode result) {

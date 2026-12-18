@@ -10,5 +10,5 @@ public record CommunityCommentResponse(Long commentId, Long parentCommentId, Lon
                                        Integer authorLevel,
                                        String avatarUrl, boolean authorOfficial, String authorOfficialTitle,
                                        String content, java.util.List<String> imageUrls, java.util.List<String> thumbnailUrls, int likeCount, int weight, boolean liked,
-                                       boolean pinned, boolean author, LocalDateTime createdAt) {
+                                       boolean pinned, boolean author, LocalDateTime createdAt, long replyCount) {
 }

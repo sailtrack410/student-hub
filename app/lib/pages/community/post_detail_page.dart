@@ -16,6 +16,7 @@ import 'community_share_sheet.dart';
 import 'content_status_pages.dart';
 import 'post_unavailable_page.dart';
 import '../../services/recently_viewed_store.dart';
+import '../../services/comment_pager.dart';
 import 'post_appeal_page.dart';
 import '../../models/user_session.dart';
 import '../../services/community_interaction_store.dart';
@@ -34,14 +35,19 @@ class PostDetailPage extends StatefulWidget {
 
 class _PostDetailPageState extends State<PostDetailPage> {
   late CommunityPost _post;
-  late List<CommunityComment> _comments;
+  final _pages = <String?, CommentPager>{null: CommentPager()};
+  CommentPager get _roots => _pages[null]!;
+  List<CommunityComment> get _comments => _roots.items;
+  bool get _remote => RegExp(r'^\d+$').hasMatch(_post.id);
+  final _collapsed = <String>{};
+  int _detailRequest = 0;
   bool _isSortByHot = true; // true: 按热度, false: 按时间
   final TextEditingController _commentInputController = TextEditingController();
   final FocusNode _commentFocusNode = FocusNode();
   bool _isComposing = false;
+
   /// 当前正在回复的楼中楼父评论；null = 发表顶层评论
   CommunityComment? _replyTo;
-  final Map<String, int> _replyDisplayCounts = <String, int>{};
   bool _loadingComments = false;
   bool _sendingComment = false;
   bool _unavailable = false;
@@ -64,9 +70,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
     _initializeBookmark();
     RecentlyViewedStore.add(_post);
     // mock 帖子保留内置评论用于设计预览/测试；真实帖子走详情接口
-    _comments = _post.id.startsWith('post_')
-        ? CommunityMockData.getPostComments(_post.id)
-        : [];
+    if (!_remote) {
+      _roots.hasMore = false;
+      if (_post.id.startsWith('post_')) {
+        _comments.addAll(CommunityMockData.getPostComments(_post.id));
+      }
+    }
     _interactions.refreshFollowing([_post.authorId]);
     _loadDetail();
     _commentInputController.addListener(() {
@@ -94,11 +103,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   Future<void> _loadDetail() async {
-    if (!RegExp(r'^\d+$').hasMatch(_post.id)) return;
+    if (!_remote) return;
+    final request = ++_detailRequest;
     setState(() => _loadingComments = true);
     final startedAt = _interactions.revision;
     final result = await CommunityApi.fetchPostDetailResult(_post.id);
-    if (!mounted) return;
+    if (!mounted || request != _detailRequest) return;
     if (result.notFound) {
       setState(() {
         _loadingComments = false;
@@ -115,9 +125,39 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _post = _interactions.apply(
           detail.post.copyWith(isFollowed: _post.isFollowed),
         );
-        _comments = detail.comments;
       }
     });
+    if (detail == null) _showInteractionMessage('帖子刷新失败，请下拉重试');
+    await _reloadComments();
+  }
+
+  Future<void> _reloadComments() {
+    _pages
+      ..clear()
+      ..[null] = CommentPager();
+    _collapsed.clear();
+    return _loadPage();
+  }
+
+  Future<void> _loadPage([String? parent]) async {
+    final pager = _pages.putIfAbsent(parent, CommentPager.new);
+    final pending = pager.load(
+      (page) => CommunityApi.fetchComments(
+        _post.id,
+        page,
+        _isSortByHot ? 'hot' : 'desc',
+        parent,
+      ),
+    );
+    setState(() {});
+    await pending;
+    if (mounted && _pages[parent] == pager) setState(() {});
+  }
+
+  void _sort(bool hot) {
+    if (_isSortByHot == hot) return;
+    setState(() => _isSortByHot = hot);
+    if (_remote) _reloadComments();
   }
 
   @override
@@ -248,8 +288,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                 ),
               const SizedBox(height: 10),
               // 正文：文章按图文混排块渲染，动态展示纯文本
-              if (_post.postType == 'ARTICLE' &&
-                  _post.contentBlocks.isNotEmpty)
+              if (_post.postType == 'ARTICLE' && _post.contentBlocks.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.pageHorizontal,
@@ -301,9 +340,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
       ..showSnackBar(
         SnackBar(
           content: Text(
-            saved
-                ? (wasBookmarked ? '已取消收藏' : '已收藏')
-                : '收藏操作失败，请重试',
+            saved ? (wasBookmarked ? '已取消收藏' : '已收藏') : '收藏操作失败，请重试',
           ),
           duration: const Duration(seconds: 1),
           behavior: SnackBarBehavior.floating,
@@ -314,28 +351,29 @@ class _PostDetailPageState extends State<PostDetailPage> {
       );
   }
 
-  void _handleToggleCommentLike(int index) async {
-    final c = _sortedComments[index];
-    setState(() => _replaceComment(c, _optimisticLike(c)));
+  Future<void> _toggleCommentLike(CommunityComment comment) async {
+    final pager = _pages[comment.parentCommentId];
+    if (pager == null) return;
+    final index = pager.items.indexWhere((item) => item.id == comment.id);
+    if (index < 0) return;
+    final pending = _optimisticLike(comment);
+    setState(() => pager.items[index] = pending);
     final confirmed = await CommunityApi.toggleCommentLike(
       postId: _post.id,
-      commentId: c.id,
+      commentId: comment.id,
     );
-    if (!confirmed && mounted) {
-      setState(() => _replaceComment(c, c));
+    if (!confirmed && mounted && _pages[comment.parentCommentId] == pager) {
+      final current = pager.items.indexOf(pending);
+      if (current < 0) return;
+      setState(() => pager.items[current] = comment);
       _showInteractionMessage('点赞失败，已恢复原状态，请重试');
     }
-  }
-
-  void _replaceComment(CommunityComment old, CommunityComment replacement) {
-    final index = _comments.indexWhere((comment) => comment.id == old.id);
-    if (index < 0) return;
-    _comments[index] = replacement;
   }
 
   /// 当前排序下的顶层评论视图：最热 = 点赞数降序（同数按 id 数值新在前），
   /// 最新 = 按服务端时间序倒转。原 _comments 保持时间正序不变。
   List<CommunityComment> get _sortedComments {
+    if (_remote) return _comments;
     if (!_isSortByHot) {
       return _comments.reversed.toList(growable: false);
     }
@@ -349,50 +387,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
     return sorted;
   }
 
-  void _toggleReplyLike(CommunityComment reply) async {
-    final index = _comments.indexWhere(
-      (comment) => comment.replies.any((item) => item.id == reply.id),
-    );
-    if (index < 0) return;
-    final parent = _comments[index];
-    final replyIndex = parent.replies.indexWhere((item) => item.id == reply.id);
-    setState(() {
-      _comments[index] = parent.copyWith(
-        replies: [
-          ...parent.replies.sublist(0, replyIndex),
-          _optimisticLike(reply),
-          ...parent.replies.sublist(replyIndex + 1),
-        ],
+  CommunityComment _optimisticLike(CommunityComment comment) =>
+      comment.copyWith(
+        isLiked: !comment.isLiked,
+        likeCount: comment.likeCount + (comment.isLiked ? -1 : 1),
       );
-    });
-    final confirmed = await CommunityApi.toggleCommentLike(
-      postId: _post.id,
-      commentId: reply.id,
-    );
-    if (!confirmed && mounted) {
-      setState(() {
-        final current = _comments[index];
-        final currentIndex = current.replies.indexWhere(
-          (item) => item.id == reply.id,
-        );
-        if (currentIndex >= 0) {
-          _comments[index] = current.copyWith(
-            replies: [
-              ...current.replies.sublist(0, currentIndex),
-              reply,
-              ...current.replies.sublist(currentIndex + 1),
-            ],
-          );
-        }
-      });
-      _showInteractionMessage('点赞失败，已恢复原状态，请重试');
-    }
-  }
-
-  CommunityComment _optimisticLike(CommunityComment comment) => comment.copyWith(
-    isLiked: !comment.isLiked,
-    likeCount: comment.likeCount + (comment.isLiked ? -1 : 1),
-  );
 
   /// 「不感兴趣」：仅把此帖从当前设备的信息流隐藏（首页/分区列表过滤）。
   /// 不影响分享、作者主页、搜索等其他入口进入本帖——这是本地隐藏的边界。
@@ -673,22 +672,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
 
     setState(() {
-      if (replyParent != null) {
-        // 服务端以根评论归组；回复楼中楼时也挂在同一组下。
-        final index = _comments.indexWhere(
-          (c) => c.id == replyParent.id ||
-              c.replies.any((reply) => reply.id == replyParent.id),
-        );
-        if (index >= 0) {
-          final parent = _comments[index];
-          _comments[index] = parent.copyWith(
-            replies: [...parent.replies, comment],
-          );
-        }
-        _replyTo = null;
-      } else {
-        _comments.insert(0, comment);
+      final parentId = replyParent?.id;
+      final pager = _pages.putIfAbsent(parentId, CommentPager.new);
+      if (parentId != null) _collapsed.remove(parentId);
+      if (!pager.items.any((row) => row.id == comment.id)) {
+        pager.items.insert(0, comment);
       }
+      _replyTo = null;
       _post = _post.copyWith(commentCount: _post.commentCount + 1);
     });
 
@@ -742,7 +732,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
                       height: 104,
                       fit: BoxFit.cover,
                       // B3：与信息流图集同口径——按格宽解码 + 加载淡入
-                      cacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).round(),
+                      cacheWidth:
+                          (width * MediaQuery.devicePixelRatioOf(context))
+                              .round(),
                       frameBuilder: communityImageFrameBuilder,
                       errorBuilder: (_, _, _) => _detailImageLabel(label),
                     )
@@ -1070,8 +1062,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                           Row(
                             children: [
                               GestureDetector(
-                                onTap: () =>
-                                    setState(() => _isSortByHot = true),
+                                onTap: () => _sort(true),
                                 child: Text(
                                   '最热',
                                   style: TextStyle(
@@ -1097,8 +1088,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                 ),
                               ),
                               GestureDetector(
-                                onTap: () =>
-                                    setState(() => _isSortByHot = false),
+                                onTap: () => _sort(false),
                                 child: Text(
                                   '最新',
                                   style: TextStyle(
@@ -1131,7 +1121,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
                           ),
                         ),
                       )
-                    else if (_comments.isEmpty)
+                    else if (_comments.isEmpty &&
+                        !_roots.failed &&
+                        !_roots.loading)
                       _buildEmptyComments()
                     else
                       ListView.separated(
@@ -1146,11 +1138,24 @@ class _PostDetailPageState extends State<PostDetailPage> {
                           return GestureDetector(
                             onTap: () => _startReply(c),
                             behavior: HitTestBehavior.opaque,
-                            child: _buildCommentItem(c, index),
+                            child: _buildCommentItem(c),
                           );
                         },
                       ),
 
+                    if (!_loadingComments && _roots.hasMore)
+                      Center(
+                        child: TextButton(
+                          onPressed: _roots.loading ? null : () => _loadPage(),
+                          child: Text(
+                            _roots.loading
+                                ? '加载中…'
+                                : _roots.failed
+                                ? '评论加载失败，点击重试'
+                                : '加载更多评论',
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 40),
                   ],
                 ),
@@ -1193,7 +1198,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
     );
   }
 
-  Widget _buildCommentItem(CommunityComment c, int index) {
+  Widget _buildCommentItem(CommunityComment c) {
+    final pager = _pages[c.id];
+    final replies = pager?.items ?? c.replies;
+    final collapsed = _collapsed.contains(c.id);
+    final more = pager?.hasMore ?? (_remote && c.replyCount > 0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1272,7 +1281,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
             ),
             // 评论点赞
             GestureDetector(
-              onTap: () => _handleToggleCommentLike(index),
+              onTap: () => _toggleCommentLike(c),
               child: Row(
                 children: [
                   Icon(
@@ -1322,163 +1331,58 @@ class _PostDetailPageState extends State<PostDetailPage> {
             style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
           ),
         ),
-        if (c.replies.isNotEmpty) ...[
-          // 先轻量展示 2 条；点击"更多"每次追加 5 条，列表尾部统一收起。
-          Builder(builder: (context) {
-            final visibleCount = (_replyDisplayCounts[c.id] ?? 2)
-                .clamp(0, c.replies.length);
-            final visibleReplies = c.replies.take(visibleCount);
-            return Column(
+        if (replies.isNotEmpty || more)
+          Padding(
+            padding: EdgeInsets.only(
+              left: c.parentCommentId == null ? 32 : 0,
+              top: 6,
+            ),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 40, top: 8),
-                  child: Column(
-                    children: [
-                      for (final reply in visibleReplies)
-                  GestureDetector(
-                    onTap: () => _startReply(c),
-                    behavior: HitTestBehavior.opaque,
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          UserAvatar(
-                            name: reply.authorName,
-                            avatarPath: reply.avatarPath,
-                            size: 26,
-                            fontSize: 11,
-                            gradientColors: [
-                              reply.avatarBgColor,
-                              reply.levelTextColor,
-                            ],
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  reply.authorName,
-                                  style: const TextStyle(
-                                    fontFamily: 'Noto Sans SC',
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFF475569),
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  reply.content,
-                                  style: const TextStyle(
-                                    fontFamily: 'Noto Sans SC',
-                                    fontSize: 12,
-                                    color: Color(0xFF334155),
-                                    height: 1.4,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                GestureDetector(
-                                  onTap: () => _toggleReplyLike(reply),
-                                  behavior: HitTestBehavior.opaque,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        reply.isLiked
-                                            ? Icons.thumb_up_alt_rounded
-                                            : Icons.thumb_up_alt_outlined,
-                                        size: 13,
-                                        color: reply.isLiked
-                                            ? const Color(0xFF2563EB)
-                                            : const Color(0xFF94A3B8),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${reply.likeCount}',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: reply.isLiked
-                                              ? const Color(0xFF2563EB)
-                                              : const Color(0xFF64748B),
-                                        ),
-                                      ),
-                                      const Padding(
-                                        padding: EdgeInsets.only(left: 12),
-                                        child: Text(
-                                          '回复',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: Color(0xFF64748B),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                if (!collapsed)
+                  for (final reply in replies)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _startReply(reply),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _buildCommentItem(reply),
                       ),
                     ),
-                  ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(left: 40, top: 2, bottom: 4),
-                  child: Row(
-                    children: [
-                      if (visibleCount < c.replies.length)
-                        GestureDetector(
-                          onTap: () => setState(() {
-                            _replyDisplayCounts[c.id] = visibleCount + 5;
-                          }),
-                          behavior: HitTestBehavior.opaque,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Text(
-                              c.replies.length - visibleCount > 5
-                                  ? '更多回复'
-                                  : '展开剩余 ${c.replies.length - visibleCount} 条回复',
-                              style: const TextStyle(
-                                fontFamily: 'Noto Sans SC',
-                                fontSize: 12,
-                                color: Color(0xFF2563EB),
-                              ),
-                            ),
-                          ),
+                Wrap(
+                  children: [
+                    if (collapsed)
+                      TextButton(
+                        onPressed: () =>
+                            setState(() => _collapsed.remove(c.id)),
+                        child: const Text('展开回复'),
+                      )
+                    else if (more)
+                      TextButton(
+                        onPressed: pager?.loading == true
+                            ? null
+                            : () => _loadPage(c.id),
+                        child: Text(
+                          pager?.loading == true
+                              ? '加载中…'
+                              : pager?.failed == true
+                              ? '回复加载失败，点击重试'
+                              : replies.isEmpty
+                              ? '展开回复（${c.replyCount}）'
+                              : '更多回复',
                         ),
-                      if (visibleCount < c.replies.length &&
-                          c.replies.length > 2)
-                        const SizedBox(width: 16),
-                      if (c.replies.length > 2)
-                        GestureDetector(
-                          onTap: () => setState(
-                            () => _replyDisplayCounts[c.id] = 0,
-                          ),
-                          behavior: HitTestBehavior.opaque,
-                          child: const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 6),
-                            child: Text(
-                              '收起',
-                              style: TextStyle(
-                                fontFamily: 'Noto Sans SC',
-                                fontSize: 12,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                      ),
+                    if (!collapsed && replies.isNotEmpty)
+                      TextButton(
+                        onPressed: () => setState(() => _collapsed.add(c.id)),
+                        child: const Text('收起'),
+                      ),
+                  ],
                 ),
               ],
-            );
-          }),
-        ],
+            ),
+          ),
       ],
     );
   }
@@ -1626,8 +1530,14 @@ class _PostDetailPageState extends State<PostDetailPage> {
                 // 注意不可用 Container+alignment：Wrap 宽松约束下会撑满整行宽
                 // （每个入口独占一行）。用 padding 垂直居中并保证 48 触达。
                 Container(
-                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 14),
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 14,
+                  ),
                   child: CommunityActionEntry(
                     label: '${_post.commentCount}',
                     semantics: '评论，${_post.commentCount} 条',
@@ -1640,8 +1550,14 @@ class _PostDetailPageState extends State<PostDetailPage> {
                 // 点赞：与信息流同一动效语言（burst/交叉淡化/计数滚动/pending 脉冲）
                 Container(
                   key: const ValueKey('detail-like'),
-                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 14),
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 14,
+                  ),
                   child: CommunityActionEntry(
                     label: '${_post.likeCount}',
                     semantics: _post.isLiked ? '取消点赞' : '点赞',
@@ -1680,7 +1596,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
                           : const Color(0xFF64748B),
                       onTap: _handleToggleBookmark,
                       selected: _post.isBookmarked,
-                      pending: _loadingBookmark ||
+                      pending:
+                          _loadingBookmark ||
                           _interactions.bookmarkPending(_post.id),
                       iconSize: 22,
                     ),
@@ -1689,8 +1606,14 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
                 // 分享
                 Container(
-                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 14),
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 14,
+                  ),
                   child: CommunityActionEntry(
                     semantics: '转发，${_post.shareCount} 次',
                     icon: Icons.share_outlined,
