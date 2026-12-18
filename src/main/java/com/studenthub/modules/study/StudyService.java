@@ -125,19 +125,80 @@ public class StudyService {
         return detail(user,id);
     }
 
-    public Page<PlanView> plans(Long user, String state, int page, int size) {
-        validatePage(page,size); if (state!=null&&!Set.of("ACTIVE","COMPLETED","CANCELLED").contains(state)) throw invalid("计划状态不合法");
-        String where=" FROM study_plan p JOIN study_exam_snapshot e ON e.id=p.exam_id WHERE p.user_id=? AND e.account_key=?";
-        List<Object> args=new ArrayList<>(Arrays.asList(user,account(user)));
-        if (state!=null) {where+=" AND p.state=?";args.add(state);}
-        long total=Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*)"+where,Long.class,args.toArray()));
-        args.add(size);args.add((page-1)*size);
-        var ids=jdbc.query("SELECT p.id"+where+" ORDER BY p.updated_at DESC,p.id DESC LIMIT ? OFFSET ?",(rs,n)->rs.getLong(1),args.toArray());
-        return new Page<>(page,size,total,ids.stream().map(id->planView(owned(user,id),user)).toList());
+    private static final String PLAN_SCOPE = """
+             FROM study_plan p JOIN study_exam_snapshot e ON e.id=p.exam_id AND e.user_id=p.user_id
+             WHERE p.user_id=? AND e.account_key=?
+            """;
+    // e.id 由 examView 读取，计划 ID 同时用于关联考试和批量统计。
+    private static final String PLAN_FIELDS = """
+            SELECT e.*, p.id AS linked_plan_id, p.title, p.target_score, p.note, p.state, p.version,
+                   p.created_at, p.updated_at,
+                   EXISTS (SELECT 1 FROM study_review r WHERE r.plan_id=p.id AND r.user_id=p.user_id) AS reviewed
+            """;
+    private record PlanWithExam(PlanRow plan, ExamView exam, boolean reviewed) {}
+    private record SessionStats(int total, int done, int cancelled, int minutes) {
+        static final SessionStats EMPTY = new SessionStats(0, 0, 0, 0);
     }
+
+    private PlanWithExam planWithExam(ResultSet rs, int row) throws SQLException {
+        var exam = examView(rs);
+        var plan = new PlanRow(exam.planId(), exam.id(), rs.getString("title"), rs.getBigDecimal("target_score"),
+                rs.getString("note"), rs.getString("state"), rs.getInt("version"), instant(rs,"created_at"), instant(rs,"updated_at"));
+        return new PlanWithExam(plan, exam, rs.getBoolean("reviewed"));
+    }
+
+    public Page<PlanView> plans(Long user, String state, int page, int size) {
+        validatePage(page, size);
+        if (state != null && !Set.of("ACTIVE", "COMPLETED", "CANCELLED").contains(state)) throw invalid("计划状态不合法");
+        String scope = PLAN_SCOPE + (state == null ? "" : " AND p.state=?");
+        List<Object> args = new ArrayList<>(Arrays.asList(user, account(user)));
+        if (state != null) args.add(state);
+        long total = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*)" + scope, Long.class, args.toArray()));
+        int offset = (page - 1) * size;
+        if (offset >= total) return new Page<>(page, size, total, List.of());
+        args.add(size);
+        args.add(offset);
+        var rows = jdbc.query(PLAN_FIELDS + scope + " ORDER BY p.updated_at DESC, p.id DESC LIMIT ? OFFSET ?",
+                this::planWithExam, args.toArray());
+        var stats = sessionStats(user, rows.stream().map(row -> row.plan().id()).toList());
+        return new Page<>(page, size, total, rows.stream().map(row -> planView(row.plan(), row.exam(),
+                stats.getOrDefault(row.plan().id(), SessionStats.EMPTY), row.reviewed())).toList());
+    }
+
+    private Map<Long, SessionStats> sessionStats(Long user, List<Long> ids) {
+        if (ids.isEmpty()) return Map.of();
+        var totals = new HashMap<Long, SessionStats>();
+        var named = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        named.query("""
+                SELECT plan_id, COUNT(*) AS session_count,
+                       SUM(CASE WHEN state='COMPLETED' THEN 1 ELSE 0 END) AS done,
+                       SUM(CASE WHEN state='CANCELLED' THEN 1 ELSE 0 END) AS cancelled,
+                       SUM(CASE WHEN state='COMPLETED' THEN COALESCE(actual_minutes,0) ELSE 0 END) AS minutes
+                  FROM study_session WHERE user_id=:user AND plan_id IN (:ids) GROUP BY plan_id
+                """, Map.of("user", user, "ids", ids), rs -> {
+            totals.put(rs.getLong("plan_id"), new SessionStats(rs.getInt("session_count"),
+                    rs.getInt("done"), rs.getInt("cancelled"), rs.getInt("minutes")));
+        });
+        return totals;
+    }
+
     public PlanDetail detail(Long user, Long id) {
-        var plan=owned(user,id);
-        return new PlanDetail(planView(plan,user),sessions(user,id),review(user,id));
+        var rows = jdbc.query(PLAN_FIELDS + PLAN_SCOPE + " AND p.id=?", this::planWithExam, user, account(user), id);
+        if (rows.isEmpty()) throw missing();
+        var row = rows.get(0);
+        var sessions = sessions(user, id);
+        var review = readReview(user, id);
+        int done = 0, cancelled = 0, minutes = 0;
+        for (var session : sessions) {
+            if ("COMPLETED".equals(session.state())) {
+                done++;
+                if (session.actualMinutes() != null) minutes += session.actualMinutes();
+            } else if ("CANCELLED".equals(session.state())) {
+                cancelled++;
+            }
+        }
+        var stats = new SessionStats(sessions.size(), done, cancelled, minutes);
+        return new PlanDetail(planView(row.plan(), row.exam(), stats, review != null), sessions, review);
     }
     @Transactional
     public PlanDetail updatePlan(Long user, Long id, UpdatePlan request) {
@@ -249,6 +310,9 @@ public class StudyService {
     }
     public ReviewView review(Long user, Long planId) {
         owned(user,planId);
+        return readReview(user, planId);
+    }
+    private ReviewView readReview(Long user, Long planId) {
         var list=jdbc.query("SELECT * FROM study_review WHERE plan_id=? AND user_id=?",(rs,n)->new ReviewView(rs.getLong("plan_id"),rs.getString("summary"),rs.getString("strengths"),rs.getString("weaknesses"),rs.getString("next_actions"),rs.getObject("self_rating",Integer.class),rs.getString("end_evidence"),rs.getInt("version"),instant(rs,"created_at"),instant(rs,"updated_at")),planId,user);
         return list.isEmpty()?null:list.get(0);
     }
@@ -267,14 +331,16 @@ public class StudyService {
         return new Page<>(page,size,total,items);
     }
 
-    private PlanView planView(PlanRow p,Long user) {
-        var e=exam(user,p.examId());var ss=sessions(user,p.id());
-        int done=(int)ss.stream().filter(s->"COMPLETED".equals(s.state())).count();
-        int cancelled=(int)ss.stream().filter(s->"CANCELLED".equals(s.state())).count();int eligible=ss.size()-cancelled;
-        boolean reviewed=count("SELECT COUNT(*) FROM study_review WHERE plan_id=?",p.id())>0;
-        String reviewStatus=reviewed?"COMPLETED":"CANCELLED".equals(p.state())?"DISABLED":!"AVAILABLE".equals(e.sourceState())?"NEEDS_CONFIRMATION":e.endsAt()==null?"UNKNOWN":clock.instant().isBefore(e.endsAt())?"NOT_DUE":"PENDING";
-        return new PlanView(p.id(),p.title(),p.targetScore(),p.note(),p.state(),p.version(),e,ss.size(),done,cancelled,eligible==0?0:done*100/eligible,
-                ss.stream().filter(s->"COMPLETED".equals(s.state())).mapToInt(s->s.actualMinutes()==null?0:s.actualMinutes()).sum(),reviewStatus,p.createdAt(),p.updatedAt());
+    private PlanView planView(PlanRow p, ExamView e, SessionStats stats, boolean reviewed) {
+        int eligible = stats.total() - stats.cancelled();
+        String reviewStatus = reviewed ? "COMPLETED"
+                : "CANCELLED".equals(p.state()) ? "DISABLED"
+                : !"AVAILABLE".equals(e.sourceState()) ? "NEEDS_CONFIRMATION"
+                : e.endsAt() == null ? "UNKNOWN"
+                : clock.instant().isBefore(e.endsAt()) ? "NOT_DUE" : "PENDING";
+        return new PlanView(p.id(), p.title(), p.targetScore(), p.note(), p.state(), p.version(), e,
+                stats.total(), stats.done(), stats.cancelled(), eligible == 0 ? 0 : stats.done() * 100 / eligible,
+                stats.minutes(), reviewStatus, p.createdAt(), p.updatedAt());
     }
     private List<SessionView> sessions(Long user,Long plan) {
         return jdbc.query("SELECT * FROM study_session WHERE user_id=? AND plan_id=? ORDER BY starts_at,id",(rs,n)->sessionView(rs),user,plan);
