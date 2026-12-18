@@ -77,3 +77,30 @@ test('applications reuse the key only for an unchanged retry', async () => {
   page.loadItem=()=>{}; page.again(); page.formData={copies:3};
   await page.handleSubmit(); assert.notEqual(sent[2],sent[3]);
 });
+
+test('application detail honors labels, empty actions and independent confirmation actions', async () => {
+  let page, raw;
+  new Script(read('pages/request/detail.js')).runInNewContext({
+    Page(definition) { page = definition; },
+    require(name) {
+      if (name.endsWith('/api')) return {getRequestDetail: async () => raw};
+      if (name.endsWith('/format')) return require(path.join(root,'utils/format.js'));
+      return {resourceUrl: s => s};
+    }
+  });
+  page.setData = patch => Object.assign(page.data, patch);
+  raw = {flowType:'LEAVE_APPROVAL', status:'PROCESSING', statusLabel:'已批准，待销假', availableActions:[]};
+  await page.loadDetail();
+  assert.equal(page.data.detail.statusText,raw.statusLabel);
+  assert.equal(page.data.detail.canCancel,false);
+  assert.equal(page.data.detail.processNodes.find(step => step.current).title,raw.statusLabel);
+  raw = {status:'PROCESSING',workOrder:{status:'PENDING_CONFIRMATION',orderId:8},availableActions:['REJECT_COMPLETION','URGE']};
+  await page.loadDetail();
+  assert.equal(page.data.detail.canConfirmWorkOrder,false);
+  assert.equal(page.data.detail.canRejectWorkOrder,true);
+  assert.equal(page.data.detail.canUrge,true);
+  raw = {status:'COMPLETED',availableActions:[]}; await page.loadDetail();
+  assert.equal(page.data.detail.canEvaluate,false);
+  raw = {status:'SUBMITTED'}; await page.loadDetail();
+  assert.equal(page.data.detail.canCancel,true);
+});

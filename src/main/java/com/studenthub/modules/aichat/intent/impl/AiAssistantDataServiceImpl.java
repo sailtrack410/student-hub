@@ -9,7 +9,6 @@ import com.studenthub.modules.jwauth.query.JwBindingQuery;
 import com.studenthub.modules.schedule.query.ScheduleQuery;
 import com.studenthub.modules.servicecatalog.query.ServiceCatalogQuery;
 import com.studenthub.modules.servicerequest.query.ServiceRequestQuery;
-import com.studenthub.modules.workorder.statemachine.WorkOrderTransitions;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,9 +17,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 @Slf4j
 @Service
@@ -31,17 +28,6 @@ public class AiAssistantDataServiceImpl implements AiAssistantDataService {
     private static final int REQUEST_LIMIT = 8;
     /** 注入提示词的课程描述条数上限，避免一周课程过大导致生成超时 */
     private static final int SCHEDULE_CONTEXT_LIMIT = 40;
-
-    private static final Map<String, String> REQUEST_STATUS_TEXT;
-
-    static {
-        // 工单状态文案以 WorkOrderTransitions.Status.display 为唯一来源，新增状态只改枚举
-        Map<String, String> texts = new LinkedHashMap<>();
-        for (WorkOrderTransitions.Status status : WorkOrderTransitions.Status.values()) {
-            texts.put(status.name(), status.getDisplay());
-        }
-        REQUEST_STATUS_TEXT = Map.copyOf(texts);
-    }
 
     private final JwBindingQuery jwBindingQuery;
     private final ScheduleQuery scheduleQuery;
@@ -269,7 +255,7 @@ public class AiAssistantDataServiceImpl implements AiAssistantDataService {
             context.append("- ").append(index + 1).append(". ")
                     .append(nullTo(request.itemName()))
                     .append("｜").append(nullTo(request.title()))
-                    .append("｜状态:").append(statusText(request.status()))
+                    .append("｜状态:").append(request.statusLabel())
                     .append("｜编号:").append(nullTo(request.requestNo()));
             if (request.submittedAt() != null) {
                 context.append("｜提交于").append(DT.format(request.submittedAt()));
@@ -333,10 +319,6 @@ public class AiAssistantDataServiceImpl implements AiAssistantDataService {
             log.warn("AI 动作卡片序列化失败", exception);
             return null;
         }
-    }
-
-    private static String statusText(String status) {
-        return REQUEST_STATUS_TEXT.getOrDefault(status, status == null ? "-" : status);
     }
 
     private static String describeCourse(ScheduleQuery.Course course) {

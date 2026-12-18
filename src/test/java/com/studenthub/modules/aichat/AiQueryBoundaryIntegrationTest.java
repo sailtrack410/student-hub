@@ -104,6 +104,7 @@ class AiQueryBoundaryIntegrationTest {
         assertTrue(requestQuery.recentForUser(null, ServiceRequestQuery.StatusFilter.ALL, 8).isEmpty());
         var resolved = assistant.resolveMyRequests(908002L, "IN_PROGRESS");
         assertTrue(resolved.contextText().contains("（8条）"));
+        assertTrue(resolved.contextText().contains("状态:待审批"));
         assertEquals(4, resolved.actions().size());
         assertEquals("REQUEST_LIST", resolved.actions().get(3).type());
     }
@@ -169,7 +170,8 @@ class AiQueryBoundaryIntegrationTest {
         r.setRequestNo("S07-" + userId + "-" + ordinal);
         r.setCampusId(1L);
         r.setItemId(1001L);
-        r.setItemName("宿舍报修");
+        r.setItemName("学生请假");
+        r.setFlowType("LEAVE_APPROVAL");
         r.setCategoryId(100L);
         r.setRequesterId(userId);
         r.setTitle("本人申请" + ordinal);

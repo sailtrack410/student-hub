@@ -42,6 +42,7 @@ module.exports = {
   pageMyRequests: (query) =>
     request({ url: '/api/app/service-requests', data: query }),
   getRequestDetail: (requestId) => request({ url: `/api/app/service-requests/${requestId}` }),
+  urgeRequest: (requestId) => request({ url: `/api/app/service-requests/${requestId}/urge`, method: 'POST' }),
   cancelRequest: (requestId, reason) =>
     request({ url: `/api/app/service-requests/${requestId}/cancel`, method: 'POST', data: { reason } }),
 
