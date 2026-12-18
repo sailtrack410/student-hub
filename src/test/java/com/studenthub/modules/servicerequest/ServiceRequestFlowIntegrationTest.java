@@ -57,6 +57,42 @@ class ServiceRequestFlowIntegrationTest {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void certificateRequiresAnIntegerAndReplaysOnlyTheSameSubmission() throws Exception {
+        String token = login("requester");
+        String key = UUID.randomUUID().toString();
+        String first = certificate(token, key, "2").andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String id = objectMapper.readTree(first).path("data").path("requestId").asText();
+        certificate(token, key, "2").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.timeline", hasSize(1)))
+                .andExpect(response -> assertEquals(id, objectMapper.readTree(response.getResponse().getContentAsString())
+                        .path("data").path("requestId").asText()));
+        for (String copies : new String[]{"1", "2", "5"}) {
+            String next = certificate(token, UUID.randomUUID().toString(), copies).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            assertNotEquals(id, objectMapper.readTree(next).path("data").path("requestId").asText());
+        }
+        certificate(token, key, "3").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void certificateRejectsInvalidCopies() throws Exception {
+        String token = login("requester");
+        String key = UUID.randomUUID().toString();
+        for (String invalid : new String[]{"null", "0", "2.5", "6", "\"2\"", "\"abc\""}) {
+            certificate(token, key, invalid).andExpect(status().isBadRequest());
+        }
+    }
+
+    private org.springframework.test.web.servlet.ResultActions certificate(String token, String key, String copies) throws Exception {
+        return mockMvc.perform(post("/api/app/service-requests").header("Authorization", "Bearer " + token)
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"itemId":3001,"formData":{"purpose":"实习求职","copies":%s}}
+                        """.formatted(copies)));
+    }
+
+    @Test
     void fullLoopFromSubmitToEvaluation() throws Exception {
         String requesterToken = login("requester");
         String dispatcherToken = login("dispatcher");
@@ -92,7 +128,7 @@ class ServiceRequestFlowIntegrationTest {
                         .header("Idempotency-Key", idempotencyKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"itemId":%d,"formData":{"contactPhone":"13800000001","dormBuilding":"博宁社区-博梦1","address":"302","faultType":"灯","description":"台灯不亮"}}
+                                {"itemId":%d,"formData":{"contactPhone":"13800000001","dormBuilding":"博宁社区-博梦1","address":"302","faultType":"灯","description":"台灯不亮","expectDate":"2026-09-05"}}
                                 """.formatted(repairItemId)))
                 .andExpect(status().isOk())
                 .andReturn();

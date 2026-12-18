@@ -38,6 +38,7 @@ class _RepairApplyPageState extends State<RepairApplyPage> {
 
   final List<ImageUploadItem> _photos = [];
   bool _isSubmitting = false;
+  final _submission = ServiceSubmission();
   String? _submittedRequestId;
   String? _submittedRequestNo;
 
@@ -341,6 +342,7 @@ class _RepairApplyPageState extends State<RepairApplyPage> {
   }
 
   Future<void> _handleSubmit() async {
+    if (_isSubmitting) return;
     if (_isDorm && (_community == null || _building == null)) {
       _toast('请选择宿舍社区和楼栋');
       return;
@@ -376,22 +378,24 @@ class _RepairApplyPageState extends State<RepairApplyPage> {
     }
 
     setState(() => _isSubmitting = true);
-    Map<String, dynamic>? result;
+    final Map<String, dynamic> result;
     try {
       result = await ServiceRequestApi.submitRequest(
         itemId: widget.itemId,
         title: widget.title,
         formData: _buildFormData(),
+        submission: _submission,
       );
+    } on ApiException catch (error) {
+      if (mounted) _toast(error.message);
+      return;
     } catch (_) {
-      result = null;
+      if (mounted) _toast('提交失败，请稍后重试');
+      return;
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
     if (!mounted) return;
-    setState(() => _isSubmitting = false);
-    if (result == null) {
-      _toast('提交失败，请检查网络后重试');
-      return;
-    }
     _submittedRequestId = result['requestId']?.toString();
     _submittedRequestNo = result['requestNo']?.toString() ?? '';
     _showSuccessDialog();

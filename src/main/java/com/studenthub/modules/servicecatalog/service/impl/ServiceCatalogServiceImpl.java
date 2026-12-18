@@ -406,7 +406,10 @@ public class ServiceCatalogServiceImpl implements ServiceCatalogService {
         if (!value.isNumber()) {
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "字段应为数字：" + field.path("label").asText(key));
         }
-        long number = value.asLong();
+        if (!value.canConvertToLong() || !value.canConvertToExactIntegral()) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "字段应为整数：" + field.path("label").asText(key));
+        }
+        long number = value.longValue();
         if (field.has("min") && number < field.get("min").asLong()) {
             throw new BusinessException(ErrorCode.INVALID_PARAMETER, "字段小于最小值：" + field.path("label").asText(key));
         }

@@ -1,4 +1,23 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'api_client.dart';
+
+/// 每个申请页面独立持有，正文不变时沿用同一提交标识。
+class ServiceSubmission {
+  String? _lastBody;
+  String? _key;
+
+  String keyFor(String itemId, String? title, Map<String, dynamic> formData) {
+    final body = jsonEncode([itemId, title, formData]);
+    if (_lastBody != body) {
+      final random = Random.secure();
+      _key = base64UrlEncode(List.generate(18, (_) => random.nextInt(256)));
+      _lastBody = body;
+    }
+    return _key!;
+  }
+}
 
 /// 服务申请与工单闭环 API 接入服务
 class ServiceRequestApi {
@@ -32,48 +51,59 @@ class ServiceRequestApi {
   }
 
   /// 静态快捷方法：提交服务申请
-  static Future<Map<String, dynamic>?> submitRequest({
+  static Future<Map<String, dynamic>> submitRequest({
     required String itemId,
     String? title,
     required Map<String, dynamic> formData,
+    required ServiceSubmission submission,
+  }) => _instance.submitRequestRaw(
+    itemId: itemId,
+    title: title,
+    formData: formData,
+    submission: submission,
+  );
+
+  Future<Map<String, dynamic>> submitRequestRaw({
+    required String itemId,
+    String? title,
+    required Map<String, dynamic> formData,
+    ServiceSubmission? submission,
   }) async {
-    return _instance.submitRequestRaw(
-      itemId: itemId,
-      title: title,
-      formData: formData,
+    final data = await apiClient.post(
+      '/api/app/service-requests',
+      idempotencyKey: (submission ?? ServiceSubmission()).keyFor(
+        itemId,
+        title,
+        formData,
+      ),
+      body: {
+        'itemId': itemId,
+        if (title != null && title.isNotEmpty) 'title': title,
+        'formData': formData,
+      },
+    );
+    if (data is Map<String, dynamic> &&
+        (data['requestId']?.toString().isNotEmpty ?? false)) {
+      return data;
+    }
+    throw const ApiException(
+      code: 'INVALID_RESPONSE',
+      message: '未收到申请编号，请重试或查看我的申请',
+      kind: ApiErrorKind.server,
     );
   }
 
-  /// 实例快捷方法：提交服务申请 (POST /api/app/service-requests)
-  Future<Map<String, dynamic>?> submitRequestRaw({
+  Future<Map<String, dynamic>> submitRequestInstance({
     required String itemId,
     String? title,
     required Map<String, dynamic> formData,
-  }) async {
-    try {
-      final res = await apiClient.post(
-        '/api/app/service-requests',
-        body: {
-          'itemId': itemId,
-          if (title != null && title.isNotEmpty) 'title': title,
-          'formData': formData,
-        },
-      );
-      if (res is Map<String, dynamic>) {
-        final data = res['data'];
-        if (data is Map<String, dynamic>) return data;
-        return res;
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  /// 实例兼容别名
-  Future<Map<String, dynamic>?> submitRequestInstance({
-    required String itemId,
-    String? title,
-    required Map<String, dynamic> formData,
-  }) => submitRequestRaw(itemId: itemId, title: title, formData: formData);
+    ServiceSubmission? submission,
+  }) => submitRequestRaw(
+    itemId: itemId,
+    title: title,
+    formData: formData,
+    submission: submission,
+  );
 
   /// 分页查询我的申请 (GET /api/app/service-requests)
   Future<Map<String, dynamic>?> fetchMyRequests({

@@ -100,6 +100,7 @@ class FakeApiClient extends ApiClient {
     dynamic body,
     RequestCancellation? cancellation,
     Duration? requestTimeout,
+    String? idempotencyKey,
   }) async {
     lastPath = path;
     if (fail) throw Exception('offline');

@@ -57,3 +57,23 @@ test('Certificate copies are emitted as a number and cleared as null', t => {
   for (const value of ['2', '']) component.onInput({ currentTarget: { dataset: { index: 0 } }, detail: { value } });
   assert.deepEqual(values.slice(-2), [{ copies: 2 }, { copies: null }]);
 });
+
+test('applications reuse the key only for an unchanged retry', async () => {
+  const sent = [];
+  let page;
+  new Script(read('pages/service/apply.js')).runInNewContext({
+    Page(definition) { page = definition; }, getApp: () => ({}), wx: {showToast() {}},
+    require: () => ({async submitRequest(body, key) { sent.push(key); throw Error('response lost'); }})
+  });
+  page.setData = patch => Object.assign(page.data,patch);
+  page.itemId=3001;
+  page.data.schema=[{key:'copies',label:'份数',type:'number',min:1,max:5,required:true}];
+  page.formData={copies:2};
+  await page.handleSubmit(); await page.handleSubmit();
+  assert.ok(sent[0]); assert.equal(sent[0],sent[1]);
+  page.formData={copies:3}; await page.handleSubmit(); assert.notEqual(sent[1],sent[2]);
+  for (const copies of [null,0,2.5,6,'abc']) { page.formData={copies}; await page.handleSubmit(); }
+  assert.equal(sent.length,3);
+  page.loadItem=()=>{}; page.again(); page.formData={copies:3};
+  await page.handleSubmit(); assert.notEqual(sent[2],sent[3]);
+});
