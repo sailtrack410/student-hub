@@ -29,7 +29,7 @@ public record ServiceRequestDetailResponse(
         @Schema(description = "状态时间线") List<RequestLogResponse> timeline,
         String flowType, String itemCode, String businessStatus, String statusLabel, List<String> availableActions,
         String leaveType, LocalDateTime leaveStartAt, LocalDateTime leaveEndAt, java.math.BigDecimal leaveDays,
-        String approvalComment, LocalDateTime leaveCancelAt) {
+        String approvalComment, LocalDateTime leaveCancelAt, String pickupLocation, String pickupTime) {
 
     public static ServiceRequestDetailResponse from(ServiceRequestEntity entity, String itemIcon,
                                                     Integer slaHours, JsonNode formData,
@@ -45,6 +45,6 @@ public record ServiceRequestDetailResponse(
                 RequestBusinessView.label(entity, workOrder == null ? null : workOrder.status()),
                 RequestBusinessView.actions(entity, workOrder == null ? null : workOrder.status(), evaluation != null),
                 entity.getLeaveType(), entity.getLeaveStartAt(), entity.getLeaveEndAt(), entity.getLeaveDays(),
-                entity.getApprovalComment(), entity.getLeaveCancelAt());
+                entity.getApprovalComment(), entity.getLeaveCancelAt(), entity.getPickupLocation(), entity.getPickupTime());
     }
 }

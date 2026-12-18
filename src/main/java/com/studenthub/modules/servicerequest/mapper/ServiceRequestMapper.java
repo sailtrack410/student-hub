@@ -53,11 +53,14 @@ public interface ServiceRequestMapper extends BaseMapper<ServiceRequestEntity> {
 
     // 验收需要学生处理。撤回和催办是可选操作，不提高优先级。
     @Select("""
-            SELECT r.id, r.item_name, r.title, r.flow_type, r.status, r.submitted_at, r.leave_cancel_at,
+            SELECT r.id, r.item_name, r.title, r.flow_type, r.item_code, r.pickup_location, r.pickup_time, r.status, r.submitted_at, r.leave_cancel_at,
                    w.order_no, w.status AS order_status, COALESCE(w.due_at, r.leave_end_at) AS due_at
             """ + WITH_ACTIVE_ORDER + """
               AND r.status IN ('SUBMITTED', 'PROCESSING') AND r.leave_cancel_at IS NULL
-            ORDER BY CASE WHEN w.status = 'PENDING_CONFIRMATION' THEN 0 ELSE 1 END,
+            ORDER BY CASE WHEN w.status = 'PENDING_CONFIRMATION' THEN 0
+                          WHEN r.status = 'PROCESSING' AND r.flow_type = 'MANUAL' AND r.item_code = 'CERT-ENROLL'
+                               AND r.pickup_location IS NOT NULL AND r.pickup_time IS NOT NULL THEN 1
+                          ELSE 2 END,
                      CASE WHEN COALESCE(w.due_at, r.leave_end_at) IS NULL THEN 1 ELSE 0 END,
                      COALESCE(w.due_at, r.leave_end_at), r.submitted_at DESC, r.id DESC
             LIMIT 1

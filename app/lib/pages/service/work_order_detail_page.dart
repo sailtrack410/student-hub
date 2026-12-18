@@ -420,6 +420,11 @@ class _WorkOrderDetailPageState extends State<WorkOrderDetailPage> {
                 '请假已批准，返校后请联系受理部门办理销假。',
                 style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
               ),
+          ] else if (detail.businessStatus == 'READY_FOR_PICKUP') ...[
+            if (detail.pickupLocation?.isNotEmpty == true)
+              _infoRow('领取地点', detail.pickupLocation!),
+            if (detail.pickupTime?.isNotEmpty == true)
+              _infoRow('领取时间', detail.pickupTime!),
           ] else if (detail.status == 'SUBMITTED')
             const Text(
               '申请已提交，等待受理部门人工处理。',
@@ -931,6 +936,7 @@ class _WorkOrderDetailPageState extends State<WorkOrderDetailPage> {
       'DISPATCH' => _detail?.isRepair == true ? '已派单' : '历史受理记录',
       'APPROVE' => '审批通过',
       'ACCEPT' => '人工受理',
+      'PICKUP_READY' => '已通知领取',
       'LEAVE_CANCEL' || 'CLOSE_LEAVE' => '已销假',
       'FLOW_MIGRATE' || 'ARCHIVE_NON_REPAIR' => '历史流程更正',
       'START' => '开始处理',

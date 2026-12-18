@@ -84,7 +84,7 @@ export const ASSET_HASHES = {
   "/admin/js/pages/official-feed.js": "653333923a21330b",
   "/admin/js/pages/organizations.js": "929a45fefafec60a",
   "/admin/js/pages/push.js": "415853bd05e9c43f",
-  "/admin/js/pages/requests.js": "82b572af4e981b01",
+  "/admin/js/pages/requests.js": "7d6ae4cbf7579e11",
   "/admin/js/pages/roles.js": "8e8da76f3f6cc82e",
   "/admin/js/pages/scheduled-tasks.js": "47f95c41e7d7a384",
   "/admin/js/pages/services.js": "ecd2bf90b475d655",

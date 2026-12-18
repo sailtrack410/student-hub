@@ -17,7 +17,7 @@ public final class RequestTransitions {
     }
 
     public enum Action {
-        SUBMIT, APPROVE, ACCEPT, LEAVE_CANCEL, DISPATCH, START, ARRIVAL_PHOTO, COMPLETION_PHOTO, COMPLETE, CONFIRM, REOPEN, REJECT, CANCEL, EVALUATE,
+        SUBMIT, APPROVE, ACCEPT, PICKUP_READY, LEAVE_CANCEL, DISPATCH, START, ARRIVAL_PHOTO, COMPLETION_PHOTO, COMPLETE, CONFIRM, REOPEN, REJECT, CANCEL, EVALUATE,
         /** 用户催单：纯记录型动作，不改变状态；2 小时限频由业务层实现 */
         URGE
     }
@@ -31,6 +31,7 @@ public final class RequestTransitions {
             Map.entry(Action.START, Set.of(Status.PROCESSING)),
             Map.entry(Action.ARRIVAL_PHOTO, Set.of(Status.PROCESSING)),
             Map.entry(Action.COMPLETION_PHOTO, Set.of(Status.PROCESSING)),
+            Map.entry(Action.PICKUP_READY, Set.of(Status.PROCESSING)),
             Map.entry(Action.COMPLETE, Set.of(Status.PROCESSING)),
             Map.entry(Action.CONFIRM, Set.of(Status.PROCESSING)),
             Map.entry(Action.REOPEN, Set.of(Status.PROCESSING)),
@@ -56,7 +57,7 @@ public final class RequestTransitions {
                 case COMPLETE, LEAVE_CANCEL -> Status.COMPLETED;
                 case REJECT -> Status.REJECTED;
                 case CANCEL -> Status.CANCELLED;
-                case SUBMIT, EVALUATE, URGE -> current;
+                case SUBMIT, EVALUATE, PICKUP_READY, URGE -> current;
             };
         }
         throw new BusinessException(ErrorCode.REQUEST_STATE_INVALID);

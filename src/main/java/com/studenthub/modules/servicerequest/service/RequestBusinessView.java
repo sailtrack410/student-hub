@@ -12,6 +12,10 @@ public final class RequestBusinessView {
         return ServiceFlowType.resolve(request.getFlowType()) == ServiceFlowType.REPAIR;
     }
 
+    public static boolean enrollmentCertificate(ServiceRequestEntity request) {
+        return "MANUAL".equals(request.getFlowType()) && "CERT-ENROLL".equals(request.getItemCode());
+    }
+
     public static boolean leave(ServiceRequestEntity request) {
         return ServiceFlowType.resolve(request.getFlowType()) == ServiceFlowType.LEAVE_APPROVAL;
     }
@@ -30,6 +34,10 @@ public final class RequestBusinessView {
                 default -> request.getStatus();
             };
         }
+        if (enrollmentCertificate(request) && "PROCESSING".equals(request.getStatus())
+                && request.getPickupLocation() != null && request.getPickupTime() != null) {
+            return "READY_FOR_PICKUP";
+        }
         if (repair(request) && orderStatus != null) return orderStatus;
         return "SUBMITTED".equals(request.getStatus()) ? "PENDING_ACCEPTANCE" : request.getStatus();
     }
@@ -40,6 +48,7 @@ public final class RequestBusinessView {
             case "APPROVED" -> "已批准，待销假";
             case "CLOSED" -> "已销假";
             case "PENDING_ACCEPTANCE" -> repair(request) ? "待派单" : "待人工受理";
+            case "READY_FOR_PICKUP" -> "待领取";
             case "PENDING_DISPATCH" -> "待派单";
             case "ASSIGNED" -> "已派单";
             case "PROCESSING" -> "处理中";
