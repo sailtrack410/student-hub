@@ -2,6 +2,9 @@ package com.studenthub.modules.home.controller.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 /**
  * 首页综合仪表盘（API需求清单 4.1 BFF）：冷启动单请求聚合。
  */
@@ -12,7 +15,8 @@ public record HomeDashboardResponse(
         @Schema(description = "下一节/当前课程；无课为 null") NextSchedule nextSchedule,
         @Schema(description = "最新一条 APP 校园公告；无公告为 null") AnnouncementCard announcement,
         @Schema(description = "最紧迫的进行中申请；无则为 null") InProgressRequest inProgressRequest,
-        @Schema(description = "未读消息总数（流程通知+互动）") long unreadMessageCount) {
+        @Schema(description = "未读消息总数（流程通知+互动）") long unreadMessageCount,
+        @Schema(description = "本次加载失败的分区") List<String> unavailableSections) {
 
     @Schema(description = "学业信息条")
     public record AcademicInfo(
@@ -48,6 +52,7 @@ public record HomeDashboardResponse(
             @Schema(description = "服务项名") String itemName,
             @Schema(description = "申请状态") String currentStatus,
             @Schema(description = "提交时间") String submittedAt,
-            String flowType, String businessStatus, String statusLabel) {
+            String flowType, String businessStatus, String statusLabel,
+            List<String> availableActions, LocalDateTime dueAt) {
     }
 }

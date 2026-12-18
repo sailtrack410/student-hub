@@ -20,7 +20,7 @@ import 'package:smartcampus_app/pages/home/widgets/home_course_card.dart';
 import 'package:smartcampus_app/widgets/app_bottom_navigation.dart';
 import 'package:smartcampus_app/pages/community/post_detail_page.dart';
 import 'package:smartcampus_app/pages/schedule/schedule_page.dart';
-import 'package:smartcampus_app/pages/service/my_requests_page.dart';
+import 'package:smartcampus_app/pages/service/work_order_detail_page.dart';
 import 'package:smartcampus_app/pages/profile/profile_page.dart';
 import 'package:smartcampus_app/services/schedule_cache.dart';
 
@@ -92,8 +92,15 @@ class _PostsGateway extends ReadyGateway {
 }
 
 class BusyHomeGateway extends ReadyGateway {
+  int requests = 0;
+
   @override
-  Future<HomeDashboardData?> dashboard() async => const HomeDashboardData(
+  Future<HomeDashboardData?> dashboard() async {
+    requests++;
+    return snapshot;
+  }
+
+  static const snapshot = HomeDashboardData(
     greeting: '早上好，测试同学',
     academicInfo: AcademicInfoModel(formattedDate: '10月25日 · 第8周'),
     nextSchedule: NextScheduleModel(
@@ -104,6 +111,10 @@ class BusyHomeGateway extends ReadyGateway {
     ),
     inProgressRequest: HomeInProgressRequestModel(
       requestId: 'request-real-1',
+      flowType: 'REPAIR',
+      statusLabel: '待验收',
+      businessStatus: 'PENDING_CONFIRMATION',
+      availableActions: ['CONFIRM'],
       orderNo: 'WO-20261025-001',
       itemName: '宿舍空调报修',
       currentStatus: 'PROCESSING',
@@ -125,6 +136,30 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     UserSession.clearCurrentUser();
+  });
+
+  test('申请分区刷新失败只保留旧申请，成功空响应清除已办结事项', () async {
+    final gateway = ControlledGateway();
+    final controller = HomeDashboardController(
+      gateway: gateway, accountId: 'student', baseUrl: 'local',
+    );
+    addTearDown(controller.dispose);
+    final initial = controller.reloadDashboard();
+    gateway.dashboardRequests.last.complete(await BusyHomeGateway().dashboard());
+    await initial;
+    final refresh = controller.reloadDashboard();
+    gateway.dashboardRequests.last.complete(HomeDashboardData.fromJson({
+      'greeting': '新内容', 'unavailableSections': ['requests'], 'unreadMessageCount': '8',
+    }));
+    await refresh;
+    final data = controller.dashboard.data!;
+    expect(data.inProgressRequest?.requestId, 'request-real-1');
+    expect(data.unreadMessageCount, 8);
+    expect(data.greeting, '新内容');
+    final finished = controller.reloadDashboard();
+    gateway.dashboardRequests.last.complete(const HomeDashboardData(greeting: '完成'));
+    await finished;
+    expect(controller.dashboard.data!.inProgressRequest, isNull);
   });
 
   test('home loads independently, preserves good sections and retries only failures', () async {
@@ -357,12 +392,13 @@ void main() {
         authorizationStatus: 'AUTHORIZED',
         isNewUser: false,
       );
+      final gateway = BusyHomeGateway();
       await tester.pumpWidget(
         MaterialApp(
           home: HomePage(
             session: session,
             authService: AuthService(ApiClient()),
-            dashboardGateway: BusyHomeGateway(),
+            dashboardGateway: gateway,
           ),
         ),
       );
@@ -375,9 +411,15 @@ void main() {
       expect(find.text('校园公告 · 图书馆开放时间调整'), findsOneWidget);
       expect(find.text('校园服务台'), findsOneWidget);
       expect(find.text('校园生活 · 运转顺畅'), findsNothing);
+      expect(find.text('去验收'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('home-action-card')));
       await tester.pumpAndSettle();
-      expect(find.byType(MyRequestsPage), findsOneWidget);
+      final page = tester.widget<WorkOrderDetailPage>(find.byType(WorkOrderDetailPage));
+      expect(page.requestId, 'request-real-1');
+      final previous = gateway.requests;
+      Navigator.of(tester.element(find.byType(WorkOrderDetailPage))).pop();
+      await tester.pumpAndSettle();
+      expect(gateway.requests, previous + 1);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

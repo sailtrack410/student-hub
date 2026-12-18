@@ -49,21 +49,32 @@ Page({
 
   async onItemTap(event) {
     const item = this.data.records[event.currentTarget.dataset.index];
-    if (!item) {
-      return;
-    }
-    if (item.unread) {
-      try {
-        await api.markNotificationRead(item.notificationId);
-        app.refreshCommunityUnread();
-      } catch (error) {
-        // 静默
+    if (!item || this.opening) return;
+    this.opening = true;
+    try {
+      const target = await api.resolveNotificationTarget(item.notificationId);
+      if (!target) return;
+      const path = target.type === 'SERVICE_REQUEST' ? 'request'
+        : target.type === 'WORK_ORDER' ? 'order' : null;
+      if (path && !/^[1-9]\d*$/.test(String(target.id))) {
+        wx.showToast({ title: '关联记录暂不可用', icon: 'none' });
+        return;
       }
-    }
-    if (item.relatedType === 'SERVICE_REQUEST' && item.relatedId) {
-      wx.navigateTo({ url: `/pages/request/detail?id=${item.relatedId}` });
-    } else if (item.relatedType === 'WORK_ORDER' && item.relatedId) {
-      wx.navigateTo({ url: `/pages/order/detail?id=${item.relatedId}` });
+      if (item.unread) {
+        try {
+          await api.markNotificationRead(item.notificationId);
+          const index = this.data.records.findIndex(row => row.notificationId === item.notificationId);
+          if (index >= 0) this.setData({ [`records[${index}].unread`]: false });
+          app.refreshCommunityUnread();
+        } catch (error) {
+          wx.showToast({ title: '标记已读失败', icon: 'none' });
+        }
+      }
+      if (path) wx.navigateTo({ url: `/pages/${path}/detail?id=${target.id}` });
+    } catch (error) {
+      // 解析失败由请求层提示，保留未读状态。
+    } finally {
+      this.opening = false;
     }
   },
 

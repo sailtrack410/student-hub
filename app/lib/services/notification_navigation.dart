@@ -6,6 +6,7 @@ import '../models/message_models.dart';
 import '../pages/community/post_detail_page.dart';
 import '../pages/service/work_order_detail_page.dart';
 import '../pages/service/assigned_work_order_detail_page.dart';
+import 'message_state_events.dart';
 
 abstract final class NotificationNavigation {
   static Future<void> open(
@@ -13,12 +14,18 @@ abstract final class NotificationNavigation {
     CommunityNotificationItem item,
   ) async {
     try {
+      if (!RegExp(r'^[1-9][0-9]*$').hasMatch(item.notificationId)) {
+        throw Exception('通知编号无效');
+      }
       final target = await MessageApi.resolveNotificationTarget(
-        '${item.notificationId}',
+        item.notificationId,
       );
       if (!context.mounted) return;
       if (target == null) throw Exception('关联内容暂时不可用');
       final id = target['id']?.toString();
+      if (target['type'] != 'NONE' && (id == null || id.isEmpty)) {
+        throw Exception('关联内容暂时不可用');
+      }
       Widget? page;
       switch (target['type']) {
         case 'SERVICE_REQUEST':
@@ -34,13 +41,14 @@ abstract final class NotificationNavigation {
           }
       }
       if (!item.read &&
-          !await MessageApi.markNotificationRead('${item.notificationId}')) {
+          !await MessageApi.markNotificationRead(item.notificationId)) {
         throw Exception('标记已读失败，请重试');
       }
       if (!context.mounted) return;
       if (page != null) {
         await Navigator.of(context)
             .push(MaterialPageRoute(builder: (_) => page!));
+        if (target['type'] == 'SERVICE_REQUEST') MessageStateEvents.changed();
       } else {
         await showDialog<void>(
           context: context,

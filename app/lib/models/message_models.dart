@@ -32,12 +32,12 @@ class InboxItem {
 
 /// 社区互动通知（GET /api/app/notifications?communityOnly=true）
 class CommunityNotificationItem {
-  final int notificationId;
+  final String notificationId;
   final String notificationType;
   final String title;
   final String content;
   final String? relatedType;
-  final int? relatedId;
+  final String? relatedId;
   final bool read;
   final String createdAt;
 
@@ -54,12 +54,12 @@ class CommunityNotificationItem {
 
   factory CommunityNotificationItem.fromJson(Map<String, dynamic> json) {
     return CommunityNotificationItem(
-      notificationId: int.tryParse('${json['notificationId']}') ?? 0,
+      notificationId: json['notificationId']?.toString() ?? '',
       notificationType: json['notificationType']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
       content: json['content']?.toString() ?? '',
       relatedType: json['relatedType']?.toString(),
-      relatedId: int.tryParse('${json['relatedId']}'),
+      relatedId: json['relatedId']?.toString(),
       read: json['read'] == true,
       createdAt: json['createdAt']?.toString() ?? '',
     );

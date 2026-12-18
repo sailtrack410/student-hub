@@ -8,7 +8,7 @@ void main() {
       'relatedId': '3001',
       'read': false,
     });
-    expect(n.notificationId, 2118571337790509058);
-    expect(n.relatedId, 3001);
+    expect(n.notificationId, '2118571337790509058');
+    expect(n.relatedId, '3001');
   });
 }

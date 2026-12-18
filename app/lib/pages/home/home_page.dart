@@ -44,6 +44,7 @@ import '../../api/pdm_api.dart';
 import '../../models/pdm_models.dart';
 import '../schedule/schedule_page.dart';
 import '../service/my_requests_page.dart';
+import '../service/work_order_detail_page.dart';
 import '../service/service_hall_page.dart';
 
 /// 首页按课程、待办、服务和资讯排列，业务数据来自真实聚合接口。
@@ -261,12 +262,12 @@ class _HomePageState extends State<HomePage>
                     NotificationNavigation.open(
                       context,
                       CommunityNotificationItem(
-                        notificationId: int.tryParse(event.notificationId) ?? 0,
+                        notificationId: event.notificationId,
                         notificationType: event.type,
                         title: event.title,
                         content: event.content,
                         relatedType: event.relatedType,
-                        relatedId: int.tryParse(event.relatedId ?? ''),
+                        relatedId: event.relatedId,
                         read: false,
                         createdAt: '',
                       ),
@@ -800,13 +801,19 @@ class _HomePageState extends State<HomePage>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     HomeSectionStatus(
-                      title: '课程与待办',
+                      title: _home.dashboard.failed
+                          ? '课程与待办'
+                          : _unavailableTitle,
                       loading: _home.dashboard.loading,
-                      failed: _home.dashboard.failed,
-                      hasData: _dashboardData != null,
+                      failed: _home.dashboard.failed ||
+                          (_dashboardData?.unavailableSections.isNotEmpty ?? false),
+                      hasData: _hasDashboardContent,
                       onRetry: _home.reloadDashboard,
                     ),
-                    if (_dashboardData != null) _buildScheduleCapsule(),
+                    if (_dashboardData != null &&
+                        (!_dashboardData!.unavailableSections.contains('schedule') ||
+                            _dashboardData!.nextSchedule != null))
+                      _buildScheduleCapsule(),
                   ],
                 ),
               ),
@@ -1368,11 +1375,42 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  bool get _hasDashboardContent {
+    final data = _dashboardData;
+    if (data == null) return false;
+    final failed = data.unavailableSections;
+    return failed.isEmpty ||
+        (failed.contains('requests') && data.inProgressRequest != null) ||
+        (failed.contains('schedule') && data.nextSchedule != null) ||
+        (failed.contains('unread') && data.unreadMessageCount > 0);
+  }
+
+  String get _unavailableTitle {
+    final failed = _dashboardData?.unavailableSections ?? const <String>{};
+    if (failed.isEmpty) return '课程与待办';
+    return [
+      if (failed.contains('schedule')) '课程',
+      if (failed.contains('requests')) '申请',
+      if (failed.contains('unread')) '未读数',
+    ].join('、');
+  }
+
   Widget _buildPendingActionCard() {
     final inProgress = _dashboardData?.inProgressRequest;
     return HomeActionCard(
       request: inProgress,
-      onOpen: () => _handleServiceTap(inProgress == null ? '教务学籍认证' : '进行中工单'),
+      onOpen: () async {
+        if (inProgress == null || inProgress.requestId.isEmpty) {
+          _handleServiceTap(inProgress == null ? '教务学籍认证' : '我的申请');
+          return;
+        }
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => WorkOrderDetailPage(requestId: inProgress.requestId),
+          ),
+        );
+        if (mounted) await _home.reloadDashboard();
+      },
     );
   }
 
