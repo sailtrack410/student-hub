@@ -1,11 +1,9 @@
 package com.studenthub.modules.servicerequest.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.studenthub.common.ErrorCode;
-import com.studenthub.common.PageResult;
 import com.studenthub.common.util.JsonIds;
 import com.studenthub.common.util.OrderNoGenerator;
 import com.studenthub.exception.BusinessException;
@@ -24,6 +22,7 @@ import com.studenthub.modules.servicecatalog.enums.ServiceFlowType;
 import com.studenthub.modules.servicerequest.service.RequestBusinessView;
 import com.studenthub.modules.servicerequest.service.RequestRoutingNotifications;
 import com.studenthub.modules.servicerequest.controller.dto.RequestLogResponse;
+import com.studenthub.modules.servicerequest.controller.dto.MyServiceRequestPage;
 import com.studenthub.modules.servicerequest.controller.dto.ServiceRequestDetailResponse;
 import com.studenthub.modules.servicerequest.controller.dto.ServiceRequestSummaryResponse;
 import com.studenthub.modules.servicerequest.controller.dto.SubmitServiceRequestRequest;
@@ -50,6 +49,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -184,19 +184,25 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
     }
 
     @Override
-    public PageResult<ServiceRequestSummaryResponse> pageMy(AuthenticatedUser requester, Integer pageNum,
-                                                            Integer pageSize, String status) {
-        RequestTransitions.Status statusEnum = null;
-        if (status != null && !status.isBlank()) {
-            statusEnum = RequestTransitions.parse(status);
+    @Transactional(readOnly = true)
+    public MyServiceRequestPage pageMy(AuthenticatedUser requester, int pageNum, int pageSize,
+                                       String status, String statusGroup) {
+        String raw = status == null || status.isBlank() ? null : RequestTransitions.parse(status).name();
+        String group = statusGroup == null || statusGroup.isBlank() ? "ALL" : statusGroup;
+        Map<String, Long> counts = new LinkedHashMap<>(Map.of(
+                "ALL", 0L, "IN_PROGRESS", 0L, "PENDING_CONFIRMATION", 0L, "CLOSED", 0L));
+        if (!counts.containsKey(group)) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "未知的申请分组");
         }
-        LambdaQueryWrapper<ServiceRequestEntity> wrapper = new LambdaQueryWrapper<ServiceRequestEntity>()
-                .eq(ServiceRequestEntity::getRequesterId, requester.userId())
-                .eq(statusEnum != null, ServiceRequestEntity::getStatus, statusEnum == null ? null : statusEnum.name())
-                .orderByDesc(ServiceRequestEntity::getCreatedAt);
-        Page<ServiceRequestEntity> page = serviceRequestMapper.selectPage(
-                new Page<>(pageNumOrDefault(pageNum), pageSizeOrDefault(pageSize)), wrapper);
-        List<Long> requestIds = page.getRecords().stream().map(ServiceRequestEntity::getId).toList();
+        for (var row : serviceRequestMapper.countMyGroups(requester.userId(), raw)) {
+            counts.put(row.groupCode(), row.amount());
+            counts.merge("ALL", row.amount(), Long::sum);
+        }
+        long offset = (pageNum - 1L) * pageSize;
+        List<ServiceRequestEntity> page = offset >= counts.get(group) ? List.of() :
+                serviceRequestMapper.pageMyRequests(requester.userId(), raw,
+                        "ALL".equals(group) ? null : group, pageSize, offset);
+        List<Long> requestIds = page.stream().map(ServiceRequestEntity::getId).toList();
         Map<Long, WorkOrderEntity> orders = requestIds.isEmpty()
                 ? Map.of()
                 : workOrderMapper.selectList(new LambdaQueryWrapper<WorkOrderEntity>()
@@ -207,10 +213,10 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
                 : evaluationMapper.selectList(new LambdaQueryWrapper<ServiceEvaluationEntity>()
                         .in(ServiceEvaluationEntity::getRequestId, requestIds))
                         .stream().map(ServiceEvaluationEntity::getRequestId).collect(Collectors.toSet());
-        List<ServiceRequestSummaryResponse> records = page.getRecords().stream()
+        List<ServiceRequestSummaryResponse> records = page.stream()
                 .map(entity -> ServiceRequestSummaryResponse.from(entity, orders.get(entity.getId()), evaluatedIds.contains(entity.getId())))
                 .toList();
-        return PageResult.of(page.getCurrent(), page.getSize(), page.getTotal(), records);
+        return new MyServiceRequestPage(pageNum, pageSize, counts.get(group), records, Map.copyOf(counts));
     }
 
     @Override
@@ -362,14 +368,6 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
                 .eq(ServiceRequestEntity::getRequesterId, requesterId)
                 .eq(ServiceRequestEntity::getIdempotencyKey, idempotencyKey)
                 .last("LIMIT 1"));
-    }
-
-    private int pageNumOrDefault(Integer pageNum) {
-        return pageNum == null ? 1 : pageNum;
-    }
-
-    private int pageSizeOrDefault(Integer pageSize) {
-        return pageSize == null ? 10 : pageSize;
     }
 
     /** 按请假流程快照落请假专属列；其他流程不写。 */

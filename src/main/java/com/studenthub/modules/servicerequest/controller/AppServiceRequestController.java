@@ -1,11 +1,10 @@
 package com.studenthub.modules.servicerequest.controller;
 
-import com.studenthub.common.PageResult;
 import com.studenthub.common.Result;
 import com.studenthub.modules.identity.security.CurrentUserProvider;
 import com.studenthub.modules.servicerequest.controller.dto.MyServiceRequestPageQuery;
+import com.studenthub.modules.servicerequest.controller.dto.MyServiceRequestPage;
 import com.studenthub.modules.servicerequest.controller.dto.ServiceRequestDetailResponse;
-import com.studenthub.modules.servicerequest.controller.dto.ServiceRequestSummaryResponse;
 import com.studenthub.modules.servicerequest.controller.dto.ServiceRequestCancelRequest;
 import com.studenthub.modules.servicerequest.controller.dto.SubmitServiceRequestRequest;
 import com.studenthub.modules.servicerequest.controller.dto.UrgeResponse;
@@ -48,9 +47,9 @@ public class AppServiceRequestController {
     @Operation(summary = "分页查询我的申请", description = "返回当前用户提交的申请，按提交时间倒序，可按状态过滤。",
             operationId = "pageMyServiceRequests")
     @PreAuthorize("hasAuthority('service-request:view:self')")
-    public Result<PageResult<ServiceRequestSummaryResponse>> pageMy(MyServiceRequestPageQuery query) {
+    public Result<MyServiceRequestPage> pageMy(@Valid MyServiceRequestPageQuery query) {
         return Result.success(serviceRequestService.pageMy(currentUserProvider.requireCurrentUser(),
-                query.pageNum(), query.pageSize(), query.status()));
+                query.pageNumOrDefault(), query.pageSizeOrDefault(), query.status(), query.statusGroup()));
     }
 
     @GetMapping("/{requestId}")

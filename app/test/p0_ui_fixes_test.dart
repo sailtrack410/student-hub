@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -143,7 +145,10 @@ void main() {
       await tester.tap(find.byTooltip('全局搜索'));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('home-global-search-input')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('home-global-search-input')),
+        findsOneWidget,
+      );
       expect(find.text('快捷推荐'), findsOneWidget);
 
       // 输入“宿舍”，应匹配到「宿舍报修」服务与包含“宿舍”摘要的公告
@@ -157,10 +162,7 @@ void main() {
         find.byKey(const ValueKey('home-search-service-REPAIR-DORM')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const ValueKey('home-search-ann-101')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('home-search-ann-101')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('home-search-in-community')),
         findsOneWidget,
@@ -223,10 +225,7 @@ void main() {
 
       expect(find.byType(AnnouncementDetailPage), findsOneWidget);
       expect(find.text('关于开展秋季消防安全检查的通知'), findsOneWidget);
-      expect(
-        find.text('请各宿舍于本周五前排查违规电器，保卫处将联合宿管中心开展专项检查。'),
-        findsOneWidget,
-      );
+      expect(find.text('请各宿舍于本周五前排查违规电器，保卫处将联合宿管中心开展专项检查。'), findsOneWidget);
       expect(find.textContaining('保卫处'), findsWidgets);
       expect(find.textContaining('2026-11-06'), findsOneWidget);
       expect(
@@ -286,82 +285,79 @@ void main() {
     },
   );
 
-  testWidgets(
-    'P0-4: MyRequestsPage auto-prefetches across pages so filter counts and filtered items are complete',
-    (tester) async {
-      final page1Records = List.generate(
-        20,
-        (i) => <String, dynamic>{
-          'requestId': '${i + 1}',
-          'requestNo': 'SR-20261106-${(i + 1).toString().padLeft(3, '0')}',
-          'title': '已办结申请 #${i + 1}',
-          'itemName': '在读证明',
-          'status': 'COMPLETED',
-          'submittedAt': '2026-11-01 10:00:00',
-        },
-      );
-      final page2Records = <Map<String, dynamic>>[
-        {
-          'requestId': '21',
-          'requestNo': 'SR-20261106-021',
-          'title': '二号楼 302 空调漏水待验收',
-          'itemName': '宿舍报修',
-          'status': 'PROCESSING',
-          'workOrderId': '901',
-          'workOrderNo': 'WO-20261106-021',
-          'workOrderStatus': 'PENDING_CONFIRMATION',
-          'submittedAt': '2026-11-05 14:00:00',
-        },
-        {
-          'requestId': '22',
-          'requestNo': 'SR-20261106-022',
-          'title': '图书馆插座松动处理中',
-          'itemName': '公共报修',
-          'status': 'PROCESSING',
-          'workOrderId': '902',
-          'workOrderNo': 'WO-20261106-022',
-          'workOrderStatus': 'PROCESSING',
-          'submittedAt': '2026-11-06 09:00:00',
-        },
-      ];
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MyRequestsPage(
-            requestsLoader: ({pageNum = 1, pageSize = 20, status}) async {
-              if (pageNum == 1) {
-                return {'records': page1Records, 'total': 22};
-              }
-              if (pageNum == 2) {
-                return {'records': page2Records, 'total': 22};
-              }
-              return {'records': const [], 'total': 22};
-            },
-          ),
+  testWidgets('P0-4: 第101条待验收在分组首屏返回，切换分组忽略迟到响应', (tester) async {
+    final page1Records = List.generate(
+      20,
+      (i) => <String, dynamic>{
+        'requestId': '${i + 1}',
+        'requestNo': 'SR-20261106-${(i + 1).toString().padLeft(3, '0')}',
+        'title': '已办结申请 #${i + 1}',
+        'itemName': '在读证明',
+        'status': 'COMPLETED',
+        'submittedAt': '2026-11-01 10:00:00',
+      },
+    );
+    final calls = <String>[];
+    final stale = Completer<Map<String, dynamic>?>();
+    const counts = {
+      'ALL': '101',
+      'IN_PROGRESS': '2',
+      'PENDING_CONFIRMATION': '1',
+      'CLOSED': '98',
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MyRequestsPage(
+          requestsLoader: ({pageNum = 1, pageSize = 20, status}) async {
+            calls.add('$status/$pageNum');
+            if (status == 'IN_PROGRESS') return stale.future;
+            if (status == 'PENDING_CONFIRMATION') {
+              return {
+                'total': '1',
+                'groupCounts': counts,
+                'records': [
+                  {
+                    'requestId': '101',
+                    'title': '二号楼 302 空调漏水待验收',
+                    'itemName': '宿舍报修',
+                    'status': 'PROCESSING',
+                    'flowType': 'REPAIR',
+                    'workOrderId': '901',
+                    'workOrderStatus': 'PENDING_CONFIRMATION',
+                    'availableActions': ['CONFIRM'],
+                  },
+                ],
+              };
+            }
+            return {
+              'records': page1Records,
+              'total': '101',
+              'groupCounts': counts,
+            };
+          },
         ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
-
-      // 断言四个筛选 Tab 计数均已展示（22 / 1 / 1 / 20）
-      expect(find.text('22'), findsOneWidget);
-      expect(find.text('20'), findsOneWidget);
-      expect(find.text('1'), findsNWidgets(2));
-
-      // 切换到「待验收」Tab，能准确展示位于第 2 页的待验收工单
-      await tester.tap(find.text('待验收'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('二号楼 302 空调漏水待验收'), findsOneWidget);
-      expect(find.text('去验收'), findsOneWidget);
-
-      // 切换到「处理中」Tab，能准确展示位于第 2 页的处理中工单
-      await tester.tap(find.text('处理中'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('图书馆插座松动处理中'), findsOneWidget);
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(calls, ['ALL/1']);
+    for (final value in counts.values) {
+      expect(find.text(value), findsOneWidget);
+    }
+    await tester.tap(find.text('处理中').first);
+    await tester.pump();
+    await tester.tap(find.text('待验收').first);
+    await tester.pumpAndSettle();
+    expect(calls, ['ALL/1', 'IN_PROGRESS/1', 'PENDING_CONFIRMATION/1']);
+    expect(find.text('去验收'), findsOneWidget);
+    stale.complete({
+      'records': [],
+      'total': 0,
+      'groupCounts': {'ALL': 0},
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('二号楼 302 空调漏水待验收'), findsOneWidget);
+    expect(find.text('101'), findsOneWidget);
+  });
 
   testWidgets(
     'P1-1: ProfilePage provides high-frequency campus service entries with AppColors theme',

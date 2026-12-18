@@ -110,12 +110,14 @@ class ServiceRequestApi {
     int pageNum = 1,
     int pageSize = 10,
     String? status,
+    String? statusGroup,
   }) async {
     try {
       final query = <String, String>{
         'pageNum': '$pageNum',
         'pageSize': '$pageSize',
         if (status != null && status.isNotEmpty) 'status': status,
+        'statusGroup': ?statusGroup,
       };
       final uri = Uri(
         path: '/api/app/service-requests',
