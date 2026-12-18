@@ -17,6 +17,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.util.HashMap;
@@ -251,6 +252,47 @@ class ServiceFlowSplitIntegrationTest {
         call(post("/api/app/service-requests/" + id + "/evaluation"), "requester", "{\"rating\":5,\"comment\":\"修复完成\"}", 200);
         assertFalse(hasAction(detail(id), "EVALUATE"));
         call(post("/api/app/service-requests/" + id + "/evaluation"), "requester", "{\"rating\":5}", 409);
+    }
+
+    @Test
+    @Transactional
+    void groupBeforePagination() throws Exception {
+        long owner = jdbc.queryForObject("SELECT id FROM sys_user WHERE username='requester'", Long.class);
+        jdbc.update("UPDATE service_request SET deleted=1 WHERE requester_id=?", owner);
+        for (int i = 1; i <= 101; i++) {
+            jdbc.update("""
+                    INSERT INTO service_request (id, request_no, campus_id, item_id, item_name, category_id,
+                      requester_id, title, status, flow_type, submitted_at, created_at, updated_at, created_by, updated_by)
+                    VALUES (?, ?, 1, 1001, '报修', 100, ?, '申请', ?, ?, '2026-12-01 08:00:00', NOW(), NOW(), 1, 1)
+                    """, 810000 + i, "PAGE-" + i, owner, i <= 4 ? "PROCESSING" : "COMPLETED",
+                    i == 4 ? "LEAVE_APPROVAL" : "REPAIR");
+            if (i <= 4) {
+                jdbc.update("""
+                        INSERT INTO work_order (id, order_no, request_id, campus_id, item_id, title, status,
+                          flow_archived, deleted, created_at, updated_at, created_by, updated_by)
+                        VALUES (?, ?, ?, 1, 1001, '报修', 'PENDING_CONFIRMATION', ?, ?, NOW(), NOW(), 1, 1)
+                        """, 820000 + i, "PAGE-WO-" + i, 810000 + i, i == 2, i == 3 ? 1 : 0);
+            }
+        }
+        String path = "/api/app/service-requests";
+        JsonNode pending = call(get(path).param("statusGroup", "PENDING_CONFIRMATION"), "requester", null, 200);
+        assertEquals(1, pending.path("total").asInt());
+        assertEquals(810001L, pending.at("/records/0/requestId").asLong());
+        assertTrue(hasAction(pending.at("/records/0"), "CONFIRM"));
+        assertEquals(101, pending.at("/groupCounts/ALL").asInt());
+        assertEquals(3, pending.at("/groupCounts/IN_PROGRESS").asInt());
+        assertEquals(1, pending.at("/groupCounts/PENDING_CONFIRMATION").asInt());
+        assertEquals(97, pending.at("/groupCounts/CLOSED").asInt());
+        JsonNode second = call(get(path).param("pageNum", "2").param("pageSize", "20"), "requester", null, 200);
+        assertEquals(810081L, second.at("/records/0/requestId").asLong());
+        JsonNode legacy = call(get(path).param("status", "PROCESSING"), "requester", null, 200);
+        assertEquals(4, legacy.path("total").asInt());
+        assertEquals(0, legacy.at("/groupCounts/CLOSED").asInt());
+        call(get(path).param("statusGroup", "bad"), "requester", null, 400);
+        call(post("/api/app/work-orders/820001/confirm"), "requester", null, 200);
+        JsonNode after = call(get(path).param("statusGroup", "CLOSED"), "requester", null, 200);
+        assertEquals(98, after.path("total").asInt());
+        assertEquals(0, after.at("/groupCounts/PENDING_CONFIRMATION").asInt());
     }
 
     private long workerImage(String name) {

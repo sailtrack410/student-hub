@@ -43,12 +43,12 @@ class MyRequestsPage extends StatefulWidget {
 
 class _MyRequestsPageState extends State<MyRequestsPage> {
   static const _pageSize = 20;
-  static const _maxAutoPrefetchPages = 5;
+  Map<String, int> _counts = const {};
   static const _filters = [
-    _FilterTabItem('全部'),
-    _FilterTabItem('处理中'),
-    _FilterTabItem('待验收'),
-    _FilterTabItem('已办结'),
+    _FilterTabItem('全部', 'ALL'),
+    _FilterTabItem('处理中', 'IN_PROGRESS'),
+    _FilterTabItem('待验收', 'PENDING_CONFIRMATION'),
+    _FilterTabItem('已办结', 'CLOSED'),
   ];
 
   final ServiceRequestApi _api = ServiceRequestApi(ApiClient());
@@ -71,19 +71,16 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
   String? _pdmErrorCode;
   String? _pdmErrorMessage;
 
-  Future<Map<String, dynamic>?> _fetchPage({
-    required int pageNum,
-    required int pageSize,
-    String? status,
-  }) {
+  Future<Map<String, dynamic>?> _fetchPage() {
+    final group = _filters[_selectedFilterIndex].group;
     final loader = widget.requestsLoader;
     if (loader != null) {
-      return loader(pageNum: pageNum, pageSize: pageSize, status: status);
+      return loader(pageNum: _page, pageSize: _pageSize, status: group);
     }
     return _api.fetchMyRequests(
-      pageNum: pageNum,
-      pageSize: pageSize,
-      status: status,
+      pageNum: _page,
+      pageSize: _pageSize,
+      statusGroup: group,
     );
   }
 
@@ -150,6 +147,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       setState(() {
         _loading = true;
         _error = false;
+        _loadingMore = false;
         _page = 1;
         _items.clear();
         _total = 0;
@@ -159,7 +157,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       setState(() => _loadingMore = true);
     }
 
-    final page = await _fetchPage(pageNum: _page, pageSize: _pageSize);
+    final page = await _fetchPage();
     if (!mounted || generation != _loadGeneration) return;
 
     if (page == null) {
@@ -177,27 +175,17 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       _loadingMore = false;
       _error = false;
     });
-
-    // 若总条数超过首屏且在自动预取上限内，自动补齐剩余分页，
-    // 保证「处理中 / 待验收 / 已办结」跨页筛选不漏单且各 Tab 计数完整显示。
-    while (mounted &&
-        generation == _loadGeneration &&
-        _items.length < _total &&
-        _page <= _maxAutoPrefetchPages) {
-      setState(() => _loadingMore = true);
-      final nextPage = await _fetchPage(pageNum: _page, pageSize: _pageSize);
-      if (!mounted || generation != _loadGeneration) return;
-      if (nextPage == null) {
-        setState(() => _loadingMore = false);
-        break;
-      }
-      final added = _appendPageRecords(nextPage);
-      setState(() => _loadingMore = false);
-      if (added == 0) break;
-    }
   }
 
-  int _appendPageRecords(Map<String, dynamic> page) {
+  void _appendPageRecords(Map<String, dynamic> page) {
+    final counts = page['groupCounts'];
+    _counts = counts is Map
+        ? {
+            for (final tab in _filters)
+              if (int.tryParse('${counts[tab.group]}') case final int count)
+                tab.group: count,
+          }
+        : const {};
     final records = (page['records'] as List? ?? const [])
         .whereType<Map>()
         .map(
@@ -206,49 +194,27 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
         .where((e) => e.requestId.isNotEmpty)
         .toList();
     final existingIds = _items.map((item) => item.requestId).toSet();
-    final newRecords = records
-        .where((item) => !existingIds.contains(item.requestId))
-        .toList();
-    _items.addAll(newRecords);
+    _items.addAll(records.where((item) => existingIds.add(item.requestId)));
     _total = int.tryParse(page['total']?.toString() ?? '') ?? _items.length;
+    if (records.isEmpty) _total = _items.length;
     _page += 1;
-    return newRecords.length;
   }
 
-  List<ServiceRequestSummary> get _visibleItems =>
-      _items.where(_matchesFilter).toList();
-
-  bool _matchesFilter(ServiceRequestSummary item) {
-    return switch (_selectedFilterIndex) {
-      1 =>
-        item.status == 'SUBMITTED' ||
-            (item.status == 'PROCESSING' && !item.isPendingConfirmation),
-      2 => item.isPendingConfirmation,
-      3 =>
-        item.status == 'COMPLETED' ||
-            item.status == 'REJECTED' ||
-            item.status == 'CANCELLED',
-      _ => true,
-    };
-  }
-
-  int _countForFilter(int index) {
-    if (index == 0) {
-      return _total > _items.length ? _total : _items.length;
-    }
-    return _items.where((item) {
-      return switch (index) {
-        1 =>
-          item.status == 'SUBMITTED' ||
-              (item.status == 'PROCESSING' && !item.isPendingConfirmation),
-        2 => item.isPendingConfirmation,
-        3 =>
-          item.status == 'COMPLETED' ||
-              item.status == 'REJECTED' ||
-              item.status == 'CANCELLED',
+  // 旧服务端没有分组统计，不能用已加载的部分内容推断总数。
+  bool _matchesLegacyGroup(ServiceRequestSummary item, int index) =>
+      switch (index) {
+        1 => !item.isClosed && !item.isPendingConfirmation,
+        2 => !item.isClosed && item.isPendingConfirmation,
+        3 => item.isClosed,
         _ => true,
       };
-    }).length;
+
+  int _countForFilter(int index) {
+    if (_counts.isNotEmpty) return _counts[_filters[index].group] ?? -1;
+    if (_loading || _error) return -1;
+    if (index == 0) return _total;
+    if (_items.length < _total) return -1;
+    return _items.where((item) => _matchesLegacyGroup(item, index)).length;
   }
 
   Future<void> _openDetail(ServiceRequestSummary item) async {
@@ -514,7 +480,11 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
           for (var i = 0; i < _filters.length; i++)
             Expanded(
               child: GestureDetector(
-                onTap: () => setState(() => _selectedFilterIndex = i),
+                onTap: () {
+                  if (i == _selectedFilterIndex) return;
+                  _selectedFilterIndex = i;
+                  _load(reset: true);
+                },
                 behavior: HitTestBehavior.opaque,
                 child: Container(
                   margin: const EdgeInsets.symmetric(horizontal: 3),
@@ -574,7 +544,11 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       );
     }
 
-    final visible = _visibleItems;
+    final visible = _counts.isNotEmpty
+        ? _items
+        : _items
+              .where((e) => _matchesLegacyGroup(e, _selectedFilterIndex))
+              .toList();
     if (visible.isEmpty) {
       return RefreshIndicator(
         onRefresh: () => _load(reset: true),
@@ -589,7 +563,11 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
             ),
             const SizedBox(height: 12),
             Text(
-              _selectedFilterIndex == 0 ? '还没有提交过申请' : '当前筛选暂无申请',
+              _items.length < _total
+                  ? '已加载的申请中暂无匹配结果'
+                  : _selectedFilterIndex == 0
+                  ? '还没有提交过申请'
+                  : '当前筛选暂无申请',
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontFamily: 'Noto Sans SC',
@@ -804,5 +782,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
 class _FilterTabItem {
   final String label;
 
-  const _FilterTabItem(this.label);
+  final String group;
+
+  const _FilterTabItem(this.label, this.group);
 }

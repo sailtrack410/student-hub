@@ -8,6 +8,23 @@ import 'package:smartcampus_app/api/service_request_api.dart';
 import 'package:smartcampus_app/pages/service/service_apply_page.dart';
 
 void main() {
+  test('申请列表使用独立的业务分组参数，保留旧状态过滤', () async {
+    final queries = <Map<String, String>>[];
+    final api = ServiceRequestApi(
+      ApiClient(
+        client: MockClient((req) async {
+          queries.add(req.url.queryParameters);
+          return http.Response('{"success":true,"data":{"records":[]}}', 200);
+        }),
+      ),
+    );
+    await api.fetchMyRequests(statusGroup: 'PENDING_CONFIRMATION');
+    await api.fetchMyRequests(status: 'PROCESSING');
+    expect(queries.first['statusGroup'], 'PENDING_CONFIRMATION');
+    expect(queries.first.containsKey('status'), isFalse);
+    expect(queries.last['status'], 'PROCESSING');
+    expect(queries.last.containsKey('statusGroup'), isFalse);
+  });
   test('certificate accepts only integers in the configured range', () {
     const field = {
       'key': 'copies',

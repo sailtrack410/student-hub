@@ -1,9 +1,8 @@
 package com.studenthub.modules.servicerequest.service;
 
-import com.studenthub.common.PageResult;
 import com.studenthub.modules.identity.security.AuthenticatedUser;
+import com.studenthub.modules.servicerequest.controller.dto.MyServiceRequestPage;
 import com.studenthub.modules.servicerequest.controller.dto.ServiceRequestDetailResponse;
-import com.studenthub.modules.servicerequest.controller.dto.ServiceRequestSummaryResponse;
 import com.studenthub.modules.servicerequest.controller.dto.SubmitServiceRequestRequest;
 import com.studenthub.modules.servicerequest.controller.dto.UrgeResponse;
 
@@ -14,8 +13,8 @@ public interface ServiceRequestService {
 
     ServiceRequestDetailResponse cancel(AuthenticatedUser requester, Long requestId, String reason);
 
-    PageResult<ServiceRequestSummaryResponse> pageMy(AuthenticatedUser requester, Integer pageNum,
-                                                     Integer pageSize, String status);
+    MyServiceRequestPage pageMy(AuthenticatedUser requester, int pageNum, int pageSize,
+                                String status, String statusGroup);
 
     ServiceRequestDetailResponse detail(AuthenticatedUser requester, Long requestId);
 
