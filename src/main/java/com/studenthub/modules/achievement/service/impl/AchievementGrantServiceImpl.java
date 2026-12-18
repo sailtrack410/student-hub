@@ -145,7 +145,7 @@ public class AchievementGrantServiceImpl implements AchievementGrantService {
 
         userBadgeMapper.deleteById(id);
         // 撤销后如果用户正在佩戴该勋章，同步清空佩戴态
-        userMapper.clearWornBadgeByCode(record.getBadgeCode());
+        userMapper.clearUserWornBadge(record.getUserId(), record.getBadgeCode());
         log.info("成就发放已撤销, recordId={}, userId={}, badgeCode={}", id, record.getUserId(),
                 record.getBadgeCode());
     }
