@@ -1,65 +1,243 @@
 name: Verify
+
 on:
-  push:
   pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TZ: Asia/Shanghai
+  FLUTTER_VERSION: '3.47.6'
+
 jobs:
+  workflow:
+    name: Workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install PyYAML==6.0.3
+      - run: python tools/ci/test_verify.py -v
+
   backend:
-    runs-on: ubuntu-latest
+    name: Java tests and package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - run: ./mvnw --batch-mode --no-transfer-progress clean verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: java-tests
+          path: target/surefire-reports/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7
+
+  mysql:
+    name: MySQL migrations and integration
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       mysql:
         image: mysql:8.4
         env:
-          MYSQL_ROOT_PASSWORD: ci-only-password
+          TZ: Asia/Shanghai
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
           MYSQL_DATABASE: studenthub_p1
           MYSQL_USER: studenthub_ci
           MYSQL_PASSWORD: ci-only-password
         ports:
-          - 3306:3306
+          - 3306
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-only-password"
-          --health-interval=10s --health-timeout=5s --health-retries=12
+          --health-cmd="mysql -h 127.0.0.1 -ustudenthub_ci -pci-only-password studenthub_p1 -e 'SELECT 1'"
+          --health-interval=5s --health-timeout=5s --health-retries=24
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
           cache: maven
-      - run: ./mvnw --batch-mode test
-      - name: Check counters on MySQL
+      - name: Migrate a fresh database and test counters and service requests
         env:
-          SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/studenthub_p1?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai
+          SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports['3306'] }}/studenthub_p1?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai
           SPRING_DATASOURCE_USERNAME: studenthub_ci
           SPRING_DATASOURCE_PASSWORD: ci-only-password
           SPRING_DATASOURCE_DRIVER_CLASS_NAME: com.mysql.cj.jdbc.Driver
-        run: ./mvnw --batch-mode -Dtest=CommunityCounterConcurrencyIntegrationTest,CommunityLikeCountIntegrationTest test
-      - uses: actions/setup-node@v4
+        run: >-
+          ./mvnw --batch-mode --no-transfer-progress
+          -Dtest=CommunityCounterConcurrencyIntegrationTest,CommunityLikeCountIntegrationTest,ServiceRequestFlowIntegrationTest test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
-          node-version: '22'
+          name: mysql-tests
+          path: target/surefire-reports/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7
+
+  admin:
+    name: Admin types and assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
           cache: npm
           cache-dependency-path: tools/admin/package-lock.json
-      - run: npm ci && npm run check
-        working-directory: tools/admin
-  app:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+      - run: npm --prefix tools/admin ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --replace-registry-host=always
+      - run: npm --prefix tools/admin run check
+      - name: Check generated JS and resource manifest against Git
+        run: |
+          npm --prefix tools/admin run build
+          git diff --exit-code -- src/main/resources/static/admin
+          git ls-files --others --exclude-standard -- src/main/resources/static/admin > "$RUNNER_TEMP/new-assets"
+          if [[ -s "$RUNNER_TEMP/new-assets" ]]; then
+            cat "$RUNNER_TEMP/new-assets"
+            exit 1
+          fi
+      - run: node tools/test_knowledge_routing_ui.cjs
+
+  web:
+    name: Browser regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          flutter-version: '3.47.6'
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.60.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tools/ci/run_web_smoke.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-screenshots
+          path: artifacts/web-smoke/
+          retention-days: 7
+
+  weapp:
+    name: WeChat mini program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: node --test tools/ci/weapp.test.cjs
+
+  app:
+    name: Flutter tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: flutter pub get
+      - run: flutter pub get --enforce-lockfile
+      - shell: bash
+        run: flutter test --no-pub --reporter expanded 2>&1 | tee flutter-tests.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: flutter-failures
+          path: |
+            app/flutter-tests.log
+            app/test/**/failures/**
+          retention-days: 7
+
+  analysis:
+    name: Dart analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
         working-directory: app
-      - run: flutter test --reporter expanded
-        working-directory: app
-      - run: status=0; dart analyze --format machine > analyze.log || status=$?; python3 ../tools/check_dart_analysis.py analyze.log --exit-code "$status"
-        working-directory: app
-      - uses: actions/upload-artifact@v4
-        if: always()
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Reject new diagnostics and analyzer failures
+        run: |
+          status=0
+          dart analyze --format machine > analyze.log || status=$?
+          python3 ../tools/check_dart_analysis.py analyze.log --exit-code "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
           name: app-analysis
           path: app/analyze.log
+          retention-days: 7
+
+  gate:
+    name: Student Hub CI
+    needs: [workflow, backend, mysql, admin, web, weapp, app, analysis]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Require every check to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        shell: python
+        run: |
+          import json, os, sys
+          jobs = json.loads(os.environ['RESULTS'])
+          if not jobs:
+              sys.exit('Missing required check results')
+          failed = []
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              print('| Check | Result |\n|---|---|', file=summary)
+              for name, job in sorted(jobs.items()):
+                  result = job['result']
+                  print(f'| {name} | {result} |', file=summary)
+                  if result != 'success':
+                      failed.append(name)
+          if failed:
+              sys.exit('Required checks did not succeed: ' + ', '.join(failed))

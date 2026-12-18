@@ -63,11 +63,13 @@ docker compose up --build
 
 ## 测试和打包
 
+GitHub PR 会运行八项检查，由 `Student Hub CI` 汇总。各项复测命令、失败日志和 `main` 分支保护设置见 [GitHub PR 自动化检测](docs/测试/GitHub-PR-自动化检测.md)。
+
 ```bash
-./mvnw test                                   # 154 tests（H2，不依赖本地 MySQL/Redis）
-./mvnw clean package -DskipTests
-cd app && flutter test && dart analyze        # 93 tests；analyze 0 error
-python3 tools/admin_smoke.py                  # 管理端 39 路由 + 校区切换冒烟
+./mvnw clean verify
+(cd app && flutter pub get --enforce-lockfile && flutter test --no-pub)
+node --test tools/ci/weapp.test.cjs
+python3 tools/ci/run_web_smoke.py              # 需安装 Playwright 和 Chromium
 ```
 
 App debug APK 构建与验收说明见 [`dist/README.md`](dist/README.md)。

@@ -17,12 +17,15 @@ def key(row):
     return (row['severity'], row['code'], row['file'], row['message'])
 allowed = Counter(map(key, baseline))
 actual = Counter()
-for line in args.log.read_text().splitlines():
+for number, line in enumerate(args.log.read_text().splitlines(), start=1):
+    if not line.strip():
+        continue
     parts = line.split('|', 7)
-    if len(parts) == 8 and parts[0] in ('ERROR', 'WARNING', 'INFO'):
-        severity, _, code, path, _, _, _, message = parts
-        normalized = path.replace('\\', '/').split('/app/', 1)[-1]
-        actual[(severity, code, normalized, message)] += 1
+    if len(parts) != 8 or parts[0] not in ('ERROR', 'WARNING', 'INFO'):
+        sys.exit(f'Invalid analyzer output on line {number}')
+    severity, _, code, path, _, _, _, message = parts
+    normalized = path.replace('\\', '/').split('/app/', 1)[-1]
+    actual[(severity, code, normalized, message)] += 1
 if args.exit_code and not actual:
     sys.exit('Analyzer exited without usable diagnostics')
 new = actual - allowed
