@@ -77,7 +77,7 @@ public class AuditLogServiceImpl implements AuditLogService {
         long size = Math.min(Math.max(pageSize, 1), 100);
         Page<SysAuditLogEntity> page = auditLogMapper.selectPage(new Page<>(Math.max(pageNum, 1), size),
                 filter(operatorId, action, resourceType, resultStatus, startAt, endAt)
-                        .orderByDesc(SysAuditLogEntity::getCreatedAt));
+                        .orderByDesc(SysAuditLogEntity::getCreatedAt, SysAuditLogEntity::getId));
         List<AdminAuditLogResponse> records = page.getRecords().stream()
                 .map(AdminAuditLogResponse::from).toList();
         return PageResult.of(page.getCurrent(), page.getSize(), page.getTotal(), records);
@@ -88,7 +88,7 @@ public class AuditLogServiceImpl implements AuditLogService {
                             LocalDateTime startAt, LocalDateTime endAt) {
         List<SysAuditLogEntity> rows = auditLogMapper.selectList(
                 filter(operatorId, action, resourceType, resultStatus, startAt, endAt)
-                        .orderByDesc(SysAuditLogEntity::getCreatedAt)
+                        .orderByDesc(SysAuditLogEntity::getCreatedAt, SysAuditLogEntity::getId)
                         .last("LIMIT " + MAX_EXPORT_ROWS));
         StringBuilder csv = new StringBuilder();
         csv.append("ID,操作时间,操作人ID,操作人,动作,资源类型,资源ID,结果,失败原因,IP,traceId,变更前JSON,变更后JSON\n");

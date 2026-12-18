@@ -126,6 +126,7 @@ jobs:
             exit 1
           fi
       - run: node tools/test_knowledge_routing_ui.cjs
+      - run: node --test tools/ci/push_retry.test.cjs
 
   web:
     name: Browser regression
