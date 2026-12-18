@@ -67,9 +67,13 @@ Page({
           });
         });
       }
+      const hasActions = Object.prototype.hasOwnProperty.call(raw, 'availableActions');
+      const allowed = (action, fallback) => hasActions
+        ? Array.isArray(raw.availableActions) && raw.availableActions.includes(action) : fallback;
+      const pending = Boolean(raw.workOrder && String(raw.workOrder.status || '').trim().toUpperCase() === 'PENDING_CONFIRMATION');
       const detail = Object.assign({}, raw, {
         timeline: Array.isArray(raw.timeline) ? raw.timeline : [],
-        statusText: status.text,
+        statusText: raw.statusLabel || status.text,
         statusTheme: status.theme,
         workOrder: raw.workOrder ? Object.assign({}, raw.workOrder, {
           status: String(raw.workOrder.status || '').trim().toUpperCase(),
@@ -80,8 +84,11 @@ Page({
           completionPhotoUrls: (raw.workOrder.completionPhotoUrls || []).map(resourceUrl)
         }) : null,
         processNodes: buildProcessNodes(raw),
-        canConfirmWorkOrder: Boolean(raw.workOrder
-          && String(raw.workOrder.status || '').trim().toUpperCase() === 'PENDING_CONFIRMATION')
+        canCancel: allowed('CANCEL', ['SUBMITTED','PROCESSING'].includes(raw.status)),
+        canUrge: allowed('URGE', false),
+        canEvaluate: allowed('EVALUATE', raw.status === 'COMPLETED' && !raw.evaluation),
+        canConfirmWorkOrder: Boolean(raw.workOrder) && allowed('CONFIRM', pending),
+        canRejectWorkOrder: Boolean(raw.workOrder) && allowed('REJECT_COMPLETION', pending)
       });
       this.setData({ detail, formPairs });
     } catch (error) {
@@ -97,7 +104,19 @@ Page({
     }
   },
 
+  async onUrge() {
+    if (!this.data.detail.canUrge || this.data.urging) return;
+    this.setData({ urging: true });
+    try {
+      const result = await api.urgeRequest(this.requestId);
+      wx.showToast({ title: result.message || (result.urged ? '已催办' : '请稍后再试'), icon: 'none' });
+      await this.loadDetail();
+    } catch (_) { /* 请求层已提示 */ }
+    finally { this.setData({ urging: false }); }
+  },
+
   onCancel() {
+    if (!this.data.detail.canCancel) return;
     wx.showModal({
       title: '撤销申请',
       content: '撤销后本次办理将终止，确定继续吗？',
@@ -122,13 +141,14 @@ Page({
   },
 
   goEvaluate() {
+    if (!this.data.detail.canEvaluate) return;
     wx.navigateTo({ url: `/pages/evaluation/index?requestId=${this.requestId}` });
   },
 
   confirmWorkOrder() {
     if (this.data.confirming) return;
     const order = this.data.detail && this.data.detail.workOrder;
-    if (!order || String(order.status || '').trim().toUpperCase() !== 'PENDING_CONFIRMATION') {
+    if (!order || !this.data.detail.canConfirmWorkOrder) {
       wx.showToast({ title: '当前工单还未到确认节点', icon: 'none' });
       return;
     }
@@ -147,7 +167,7 @@ Page({
   rejectWorkOrder() {
     if (this.data.confirming) return;
     const order = this.data.detail && this.data.detail.workOrder;
-    if (!order || String(order.status || '').trim().toUpperCase() !== 'PENDING_CONFIRMATION') {
+    if (!order || !this.data.detail.canRejectWorkOrder) {
       wx.showToast({ title: '当前工单还未到确认节点', icon: 'none' });
       return;
     }
@@ -171,6 +191,24 @@ function buildProcessNodes(raw) {
   const logs = Array.isArray(raw.timeline) ? raw.timeline : [];
   const order = raw.workOrder;
   const photoRequired = Boolean(order && order.photoWorkflowRequired);
+  if (raw.flowType === 'LEAVE_APPROVAL') {
+    const steps = [
+      ['SUBMIT', '提交申请'], ['APPROVE', '审批通过'], ['LEAVE_CANCEL', '已销假']
+    ];
+    if (raw.status === 'REJECTED' || raw.status === 'CANCELLED') {
+      steps.splice(1, 2, [raw.status === 'REJECTED' ? 'REJECT' : 'CANCEL', raw.statusLabel]);
+    }
+    const active = raw.status === 'SUBMITTED' ? 1 : raw.status === 'PROCESSING' ? 2 : steps.length;
+    return steps.map(([key, title], index) => {
+      const log = logs.find(entry => entry.action === key);
+      return {
+        key, title: index === active ? raw.statusLabel || title : title,
+        done: index < active, current: index === active,
+        timeText: log ? format.formatTime(log.createdAt) : '',
+        operatorName: log && log.operatorName, comment: log && log.comment
+      };
+    });
+  }
   const definitions = order
     ? (photoRequired
       ? [

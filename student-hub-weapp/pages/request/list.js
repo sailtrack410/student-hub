@@ -49,7 +49,7 @@ Page({
       const records = page.records.map((record) => {
         const status = format.requestStatus(record.status);
         return Object.assign({}, record, {
-          statusText: status.text,
+          statusText: record.statusLabel || status.text,
           statusTheme: status.theme,
           submittedAtText: format.formatTime(record.submittedAt)
         });

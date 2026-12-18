@@ -7,6 +7,7 @@ import '../../api/service_request_api.dart';
 import '../../services/image_compressor.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/image_upload_grid.dart';
+import 'repair_apply_page.dart';
 import 'work_order_detail_page.dart';
 
 String? validateServiceNumber(Map<String, dynamic> field, String? raw) {
@@ -348,6 +349,10 @@ class _ServiceApplyPageState extends State<ServiceApplyPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 助手和历史卡片只携带事项 ID，按当前目录配置选择表单。
+    if (_detail?['flowType'] == 'REPAIR') {
+      return RepairApplyPage(itemId: widget.itemId, title: _title);
+    }
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(

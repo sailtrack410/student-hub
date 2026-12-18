@@ -40,7 +40,7 @@
     <view class="section-title">办理进度</view>
     <view class="kv progress-current">
       <text class="kv-key">当前状态</text>
-      <text class="kv-value">{{detail.workOrder ? detail.workOrder.statusText : detail.statusText}}</text>
+      <text class="kv-value">{{detail.statusLabel || (detail.workOrder ? detail.workOrder.statusText : detail.statusText)}}</text>
     </view>
     <view class="progress-nodes">
       <view wx:for="{{detail.processNodes}}" wx:key="key" class="order-progress {{item.done || item.current ? 'order-progress-on' : ''}} {{item.current ? 'order-progress-current' : ''}}">
@@ -81,9 +81,9 @@
     </view>
   </view>
 
-  <view wx:if="{{detail.canConfirmWorkOrder}}" class="confirm-actions safe-bottom">
-    <button class="btn-ghost action-btn" disabled="{{confirming}}" bindtap="rejectWorkOrder">需要继续处理</button>
-    <button class="btn-primary action-btn" disabled="{{confirming}}" bindtap="confirmWorkOrder">确认完成</button>
+  <view wx:if="{{detail.canConfirmWorkOrder || detail.canRejectWorkOrder}}" class="confirm-actions safe-bottom">
+    <button wx:if="{{detail.canRejectWorkOrder}}" class="btn-ghost action-btn" disabled="{{confirming}}" bindtap="rejectWorkOrder">需要继续处理</button>
+    <button wx:if="{{detail.canConfirmWorkOrder}}" class="btn-primary action-btn" disabled="{{confirming}}" bindtap="confirmWorkOrder">确认完成</button>
   </view>
 
   <view class="card section" wx:if="{{detail.rejectReason}}">
@@ -101,8 +101,9 @@
   </view>
 
   <!-- 操作 -->
-  <view class="actions safe-bottom" wx:if="{{detail.status === 'SUBMITTED' || detail.status === 'PROCESSING' || detail.status === 'COMPLETED'}}">
-    <button wx:if="{{detail.status !== 'COMPLETED'}}" class="btn-ghost action-btn" bindtap="onCancel">撤销申请</button>
-    <button wx:if="{{detail.status === 'COMPLETED' && !detail.evaluation}}" class="btn-primary action-btn" bindtap="goEvaluate">评价服务</button>
+  <view class="actions safe-bottom" wx:if="{{detail.canCancel || detail.canUrge || detail.canEvaluate}}">
+    <button wx:if="{{detail.canCancel}}" class="btn-ghost action-btn" bindtap="onCancel">撤销申请</button>
+    <button wx:if="{{detail.canUrge}}" class="btn-ghost action-btn" disabled="{{urging}}" bindtap="onUrge">催办</button>
+    <button wx:if="{{detail.canEvaluate}}" class="btn-primary action-btn" bindtap="goEvaluate">评价服务</button>
   </view>
 </view>

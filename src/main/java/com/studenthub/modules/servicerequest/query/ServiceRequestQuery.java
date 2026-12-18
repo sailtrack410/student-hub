@@ -10,5 +10,5 @@ public interface ServiceRequestQuery {
     enum StatusFilter { ALL, IN_PROGRESS, COMPLETED }
 
     record Request(Long id, String itemName, String title, String status,
-                   String requestNo, LocalDateTime submittedAt) {}
+                   String requestNo, LocalDateTime submittedAt, String statusLabel) {}
 }

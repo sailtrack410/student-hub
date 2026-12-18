@@ -76,6 +76,21 @@ class _ShortcutGateway implements HomeDashboardGateway {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('仅凭事项 ID 打开的报修卡片使用目录指定的报修表单', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ServiceApplyPage(
+          itemId: 'custom-42',
+          detailLoader: (_) async => {'flowType': 'REPAIR', 'itemName': '宿舍报修'},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final form = tester.widget<RepairApplyPage>(find.byType(RepairApplyPage));
+    expect(form.itemId, 'custom-42');
+    expect(form.title, '宿舍报修');
+  });
+
   testWidgets('首页批准请假优先显示业务状态且没有等待工单提示', (tester) async {
     final current = HomeInProgressRequestModel.fromJson({
       'requestId': 'leave-approved',
