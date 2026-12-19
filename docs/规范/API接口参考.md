@@ -65,6 +65,10 @@
 |---|---|---|---|
 | GET `/api/admin/service-requests` | 全平台分页查询服务申请，可按状态过滤 | 登录+上述权限之一 | query: pageNum, pageSize, status: SUBMITTED/PROCESSING/COMPLETED/REJECTED/CANCELLED |
 | POST `/api/admin/service-requests/{requestId}/review` | 审批：APPROVE 通过（转处理中）/ REJECT 驳回 | 同上 | body: action: APPROVE/REJECT, comment(驳回原因) |
+| GET `/api/admin/service-requests/{requestId}` | 查询申请详情、`availableActions`、领取信息和 `version` | 同上，限制当前管理校区及数据范围 | 无 |
+| POST `/api/admin/service-requests/{requestId}/pickup` | 通知或更正在读证明领取信息 | 同上，需 `PICKUP_READY` 动作 | `pickupLocation`、`pickupTime` 必填，`pickupRequirements` 可选，每项最多 120 字 |
+| POST `/api/admin/service-requests/{requestId}/confirm-pickup` | 交付后核验领取，记录时间和经办人 | 同上，需 `CONFIRM_PICKUP` 动作 | `version` 取自当前详情。版本过期返回 409，已领取时重试返回成功 |
+| POST `/api/admin/service-requests/{requestId}/complete` | 人工办结，保留普通完成状态 | 同上，需 `COMPLETE` 动作 | `comment` 可选 |
 
 - 返回：`PageResult<AdminServiceRequestSummaryResponse>`：requestId, requestNo, itemName, title, requesterId, status, submittedAt, completedAt, rejectReason
 
@@ -340,6 +344,7 @@ App 安装包版本管理：创建草稿 → 上传安装包（原始流，不�
 
 - `ServiceRequestSummaryResponse`：requestId, requestNo, title, itemName, status, submittedAt, completedAt, workOrderId, workOrderNo, workOrderStatus, assigneeName（列表页据此显示“待验收”与师傅信息）
 - `ServiceRequestDetailResponse`：在概要基础上加 itemIcon, slaHours, formData, rejectReason, cancelReason, workOrder(WorkOrderSummaryResponse), evaluation(EvaluationResponse), timeline: [{action, operatorName, comment, createdAt}]
+- 在读证明以 `businessStatus` 区分 `READY_FOR_PICKUP` 和 `PICKED_UP`。详情返回领取地点 `pickupLocation`、时段 `pickupTime`、所需证件 `pickupRequirements` 和实际核验时间 `pickedUpAt`。普通办结保持 `COMPLETED`。见[在读证明领取](服务申请与工单规范.md#在读证明领取)。
 
 ### 服务评价 `/api/app/service-requests/{requestId}/evaluation`
 

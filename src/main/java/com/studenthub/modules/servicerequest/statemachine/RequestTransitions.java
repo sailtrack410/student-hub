@@ -17,7 +17,7 @@ public final class RequestTransitions {
     }
 
     public enum Action {
-        SUBMIT, APPROVE, ACCEPT, PICKUP_READY, LEAVE_CANCEL, DISPATCH, START, ARRIVAL_PHOTO, COMPLETION_PHOTO, COMPLETE, CONFIRM, REOPEN, REJECT, CANCEL, EVALUATE,
+        SUBMIT, APPROVE, ACCEPT, PICKUP_READY, CONFIRM_PICKUP, LEAVE_CANCEL, DISPATCH, START, ARRIVAL_PHOTO, COMPLETION_PHOTO, COMPLETE, CONFIRM, REOPEN, REJECT, CANCEL, EVALUATE,
         /** 用户催单：纯记录型动作，不改变状态；2 小时限频由业务层实现 */
         URGE
     }
@@ -32,6 +32,7 @@ public final class RequestTransitions {
             Map.entry(Action.ARRIVAL_PHOTO, Set.of(Status.PROCESSING)),
             Map.entry(Action.COMPLETION_PHOTO, Set.of(Status.PROCESSING)),
             Map.entry(Action.PICKUP_READY, Set.of(Status.PROCESSING)),
+            Map.entry(Action.CONFIRM_PICKUP, Set.of(Status.PROCESSING)),
             Map.entry(Action.COMPLETE, Set.of(Status.PROCESSING)),
             Map.entry(Action.CONFIRM, Set.of(Status.PROCESSING)),
             Map.entry(Action.REOPEN, Set.of(Status.PROCESSING)),
@@ -54,7 +55,7 @@ public final class RequestTransitions {
         if (allowed.contains(current)) {
             return switch (action) {
                 case APPROVE, ACCEPT, DISPATCH, START, ARRIVAL_PHOTO, COMPLETION_PHOTO, CONFIRM, REOPEN -> Status.PROCESSING;
-                case COMPLETE, LEAVE_CANCEL -> Status.COMPLETED;
+                case COMPLETE, CONFIRM_PICKUP, LEAVE_CANCEL -> Status.COMPLETED;
                 case REJECT -> Status.REJECTED;
                 case CANCEL -> Status.CANCELLED;
                 case SUBMIT, EVALUATE, PICKUP_READY, URGE -> current;

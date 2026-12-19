@@ -28,7 +28,9 @@ public class ServiceRequestQueryService implements ServiceRequestQuery {
                 .select(ServiceRequestEntity::getId, ServiceRequestEntity::getItemName,
                         ServiceRequestEntity::getTitle, ServiceRequestEntity::getStatus,
                         ServiceRequestEntity::getRequestNo, ServiceRequestEntity::getSubmittedAt,
-                        ServiceRequestEntity::getFlowType, ServiceRequestEntity::getLeaveCancelAt)
+                        ServiceRequestEntity::getFlowType, ServiceRequestEntity::getLeaveCancelAt,
+                        ServiceRequestEntity::getItemCode, ServiceRequestEntity::getPickupLocation,
+                        ServiceRequestEntity::getPickupTime, ServiceRequestEntity::getPickedUpAt)
                 .eq(ServiceRequestEntity::getRequesterId, userId)
                 .orderByDesc(ServiceRequestEntity::getSubmittedAt)
                 .orderByDesc(ServiceRequestEntity::getId)

@@ -5,6 +5,7 @@ import com.studenthub.common.Result;
 import com.studenthub.modules.identity.security.CurrentUserProvider;
 import com.studenthub.modules.servicerequest.controller.dto.AdminReviewRequest;
 import com.studenthub.modules.servicerequest.controller.dto.CertificatePickupRequest;
+import com.studenthub.modules.servicerequest.controller.dto.ConfirmCertificatePickupRequest;
 import com.studenthub.modules.servicerequest.controller.dto.AdminServiceRequestDetailResponse;
 import com.studenthub.modules.servicerequest.controller.dto.AdminServiceRequestPageQuery;
 import com.studenthub.modules.servicerequest.controller.dto.AdminServiceRequestSummaryResponse;
@@ -49,6 +50,14 @@ public class AdminServiceRequestController {
     @Operation(summary = "通知在读证明领取地点及时间", operationId = "notifyCertificatePickup")
     public Result<Void> pickup(@PathVariable Long requestId, @RequestBody @Valid CertificatePickupRequest request) {
         adminServiceRequestService.pickup(currentUserProvider.requireCurrentUser(), requestId, request);
+        return Result.success();
+    }
+
+    @PostMapping("/{requestId}/confirm-pickup")
+    @Operation(summary = "核验在读证明已领取", operationId = "confirmCertificatePickup")
+    public Result<Void> confirmPickup(@PathVariable Long requestId,
+                                      @RequestBody @Valid ConfirmCertificatePickupRequest request) {
+        adminServiceRequestService.confirmPickup(currentUserProvider.requireCurrentUser(), requestId, request.version());
         return Result.success();
     }
 

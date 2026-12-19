@@ -62,7 +62,8 @@ public class ServiceRequestTransitionService {
             case REJECT -> RequestTransitions.Status.REJECTED;
             case CANCEL -> RequestTransitions.Status.CANCELLED;
             case SUBMIT -> RequestTransitions.Status.SUBMITTED;
-            case URGE, PICKUP_READY -> null;
+            // 仅凭 COMPLETED 无法判定已领取，核验幂等性由管理端按实际领取时间判断。
+            case URGE, PICKUP_READY, CONFIRM_PICKUP -> null;
         };
     }
 

@@ -74,6 +74,14 @@ class HomePriorityIntegrationTest {
         assertEquals("待领取", selected.statusLabel());
     }
 
+    @Test
+    void pickedUpCertificateLeavesHomeQueue() {
+        preparePickup();
+        jdbc.update("UPDATE service_request SET status='COMPLETED', picked_up_at=CURRENT_TIMESTAMP WHERE id=3001");
+        jdbc.update("UPDATE work_order SET status='PROCESSING' WHERE id=4001");
+        assertEquals(3002L, home.dashboard(student).inProgressRequest().requestId());
+    }
+
     private void prepareRequests() {
         jdbc.update("UPDATE service_request SET deleted=1 WHERE requester_id=1002 AND id NOT IN (3001,3002)");
         jdbc.update("""

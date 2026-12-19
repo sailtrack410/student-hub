@@ -236,6 +236,9 @@ function buildProcessNodes(raw) {
     if (ready || logs.some(log => log.action === 'PICKUP_READY')) {
       definitions.splice(2, 0, ['PICKUP_READY', ready ? '待领取' : '已通知领取', ['PICKUP_READY']]);
     }
+    if (raw.businessStatus === 'PICKED_UP') {
+      definitions[definitions.length - 1] = ['CONFIRM_PICKUP', '已领取', ['CONFIRM_PICKUP']];
+    }
     if (raw.status === 'CANCELLED' || raw.status === 'REJECTED') {
       const terminal = raw.status === 'CANCELLED' ? 'CANCEL' : 'REJECT';
       definitions.pop();
@@ -266,7 +269,8 @@ function buildProcessNodes(raw) {
       title: definition[1],
       done: completed || index < currentIndex,
       current: !completed && index === currentIndex,
-      timeText: log ? format.formatTime(log.createdAt) : '',
+      timeText: definition[0] === 'CONFIRM_PICKUP' && raw.pickedUpAt
+        ? format.formatTime(raw.pickedUpAt) : log ? format.formatTime(log.createdAt) : '',
       operatorName: log ? (log.operatorName || '') : '',
       comment: log ? (log.comment || '') : ''
     };

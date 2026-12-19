@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.studenthub.modules.file.entity.FileStorageEntity;
 import com.studenthub.modules.file.mapper.FileStorageMapper;
+import com.studenthub.modules.servicerequest.query.ServiceRequestQuery;
 import com.studenthub.modules.workorder.entity.WorkOrderEntity;
 import com.studenthub.modules.workorder.mapper.WorkOrderMapper;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,10 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -38,6 +43,7 @@ class ServiceFlowSplitIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired WorkOrderMapper orders;
     @Autowired FileStorageMapper files;
+    @Autowired ServiceRequestQuery recentRequests;
     private final Map<String, String> tokens = new HashMap<>();
     private Map<String, Object> leaveCatalog;
     private static final String LEAVE = """
@@ -150,6 +156,98 @@ class ServiceFlowSplitIntegrationTest {
     }
 
     @Test
+    void certificateReceiptRequiresCurrentNoticeAndRecordsOnce() throws Exception {
+        long id = submit("""
+                {"itemId":3001,"formData":{"purpose":"实习求职","copies":2}}
+                """).path("requestId").asLong();
+        String path = "/api/admin/service-requests/" + id;
+        String confirm = path + "/confirm-pickup";
+        String notice = """
+                {"pickupLocation":"教务大厅","pickupTime":"工作日上午","pickupRequirements":"  学生证  "}
+                """;
+        call(post(path + "/review"), "admin", "{\"action\":\"APPROVE\"}", 200);
+        assertFalse(hasAction(call(get(path), "admin", null, 200), "CONFIRM_PICKUP"));
+        call(post(confirm), "admin", "{\"version\":1}", 409);
+        call(post(path + "/pickup"), "admin", notice, 200);
+        var first = call(get(path), "admin", null, 200);
+        assertTrue(hasAction(first, "CONFIRM_PICKUP"));
+        assertFalse(hasAction(detail(id), "CONFIRM_PICKUP"));
+        assertEquals("学生证", detail(id).path("pickupRequirements").asText());
+        assertEquals("待领取", recentLabel(id));
+        String revised = notice.replace("学生证", "校园卡");
+        call(post(path + "/pickup"), "admin", revised, 200);
+        call(post(path + "/pickup"), "admin", revised, 200);
+        assertEquals(2, count("SELECT COUNT(*) FROM notification WHERE related_id=? AND title='在读证明待领取'", id));
+        call(post(confirm), "admin", "{\"version\":" + first.path("version").asInt() + "}", 409);
+        var ready = call(get(path), "admin", null, 200);
+        assertEquals("校园卡", ready.path("pickupRequirements").asText());
+        assertEquals("READY_FOR_PICKUP", ready.path("businessStatus").asText());
+        String body = "{\"version\":" + ready.path("version").asInt() + "}";
+        call(post(confirm), "admin", "{}", 400);
+        call(post(confirm), "requester", body, 403);
+        call(post(confirm), "admin", body, 200);
+        var result = detail(id);
+        assertEquals("COMPLETED", result.path("status").asText());
+        assertEquals("PICKED_UP", result.path("businessStatus").asText());
+        assertEquals("已领取", result.path("statusLabel").asText());
+        assertEquals("已领取", recentLabel(id));
+        assertTrue(result.hasNonNull("pickedUpAt"));
+        assertEquals(result.path("completedAt"), result.path("pickedUpAt"));
+        assertTrue(result.path("availableActions").isEmpty());
+        var logs = result.path("timeline");
+        var last = logs.get(logs.size() - 1);
+        assertEquals("CONFIRM_PICKUP", last.path("action").asText());
+        assertFalse(last.path("operatorName").asText().isBlank());
+        assertTrue(last.hasNonNull("createdAt"));
+        call(post(confirm), "admin", body, 200);
+        call(post(confirm), "requester", body, 403);
+        call(post(path + "/pickup"), "admin", notice, 409);
+        call(post(path + "/complete"), "admin", "{}", 409);
+        var done = call(get(path), "admin", null, 200);
+        assertTrue(done.path("availableActions").isEmpty());
+        assertEquals("已领取", done.path("statusLabel").asText());
+        assertEquals(result.path("pickedUpAt"), done.path("pickedUpAt"));
+        assertEquals(1, count("SELECT COUNT(*) FROM service_request_log WHERE request_id=? AND action='CONFIRM_PICKUP'", id));
+        assertEquals(1, count("SELECT COUNT(*) FROM notification WHERE related_id=? AND recipient_id=1002 AND related_type='SERVICE_REQUEST' AND title='在读证明已领取'", id));
+    }
+
+    @Test
+    void concurrentPickupOnLegacyNoticeDoesNotDuplicateReceipt() throws Exception {
+        long id = submit("""
+                {"itemId":3001,"formData":{"purpose":"实习求职","copies":1}}
+                """).path("requestId").asLong();
+        String path = "/api/admin/service-requests/" + id;
+        call(post(path + "/review"), "admin", "{\"action\":\"APPROVE\"}", 200);
+        call(post(path + "/pickup"), "admin", """
+                {"pickupLocation":"教务大厅","pickupTime":"上午"}
+                """, 200);
+        var ready = call(get(path), "admin", null, 200);
+        String body = "{\"version\":" + ready.path("version").asInt() + "}";
+        var barrier = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<JsonNode> confirm = () -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return call(post(path + "/confirm-pickup"), "admin", body, 200);
+            };
+            var first = pool.submit(confirm);
+            var second = pool.submit(confirm);
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals("PICKED_UP", detail(id).path("businessStatus").asText());
+        assertEquals(1, count("SELECT COUNT(*) FROM service_request_log WHERE request_id=? AND action='CONFIRM_PICKUP'", id));
+        assertEquals(1, count("SELECT COUNT(*) FROM notification WHERE related_id=? AND title='在读证明已领取'", id));
+    }
+
+    private String recentLabel(long id) {
+        return recentRequests.recentForUser(1002L, ServiceRequestQuery.StatusFilter.ALL, 20)
+                .stream().filter(row -> row.id() == id).findFirst().orElseThrow().statusLabel();
+    }
+
+    @Test
     void certificatePickupRequiresAcceptanceAndNotifiesOnce() throws Exception {
         var certificate = submit("""
                 {"itemId":3001,"formData":{"purpose":"实习求职","copies":2}}
@@ -184,6 +282,8 @@ class ServiceFlowSplitIntegrationTest {
         assertEquals("待领取", admin.path("statusLabel").asText());
         assertTrue(hasAction(admin, "COMPLETE"));
         call(post(path + "/complete"), "admin", "{\"comment\":\"已核对领取\"}", 200);
+        call(post(path + "/confirm-pickup"), "admin", "{\"version\":1}", 409);
+        assertFalse(detail(id).hasNonNull("pickedUpAt"));
         assertEquals("COMPLETED", detail(id).path("businessStatus").asText());
         call(post(path + "/pickup"), "admin", notice, 409);
         var venue = submit("""
@@ -193,6 +293,7 @@ class ServiceFlowSplitIntegrationTest {
         call(post(other + "/review"), "admin", approve, 200);
         assertFalse(hasAction(call(get(other), "admin", null, 200), "PICKUP_READY"));
         call(post(other + "/pickup"), "admin", notice, 409);
+        call(post(other + "/confirm-pickup"), "admin", "{\"version\":1}", 409);
     }
 
     @Test void venueAndCertificateUseManualAcceptanceAndCompletion() throws Exception {

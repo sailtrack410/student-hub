@@ -19,7 +19,7 @@
 | Java tests and package | Java 17、H2 全套测试和打包 | `java-tests` 的 Surefire XML，外部学校服务测试默认跳过 |
 | MySQL migrations and integration | 临时 MySQL 8.4 空库迁移、社区计数并发、点赞、服务申请、勋章撤销及重发 | 首条 Flyway 或 SQL 异常及 `mysql-tests` |
 | Admin types and assets | TypeScript、资源清单、重建差异、知识库路由 | `STALE`、差异或遗漏的生成文件 |
-| Browser regression | Chromium 下载页、管理端和版本编辑，使用模拟 API | 浏览器日志及 `browser-screenshots` 中已生成的截图 |
+| Browser regression | Chromium 下载页、管理端、版本编辑和在读证明领取核验，使用模拟 API | 浏览器日志及 `browser-screenshots` 中已生成的截图 |
 | WeChat mini program | JS、JSON、页面、组件、图标和份数序列化 | 缺失文件、路径大小写和表单输出 |
 | Flutter tests | 锁定依赖后运行 Flutter 测试 | `flutter-failures` 中的测试日志和可用的差异图 |
 | Dart analysis | 按文件、级别、规则、消息和出现次数比较诊断 | `app-analysis` 中的 `analyze.log` |
@@ -40,6 +40,7 @@ npm --prefix tools/admin run check
 npm --prefix tools/admin run build
 git status --short -- src/main/resources/static/admin
 node tools/test_knowledge_routing_ui.cjs
+node --test tools/ci/push_retry.test.cjs tools/ci/certificate_pickup.test.cjs
 node --test tools/ci/weapp.test.cjs
 
 # 建议在 Python 3.12 虚拟环境中执行

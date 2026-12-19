@@ -105,6 +105,17 @@ test('application detail honors labels, empty actions and independent confirmati
   await page.loadDetail();
   assert.equal(page.data.detail.processNodes.some(step => step.current), false);
   assert.equal(page.data.detail.processNodes[2].title, '已通知领取');
+  assert.equal(page.data.detail.processNodes.at(-1).title, '已完成');
+  Object.assign(raw, {businessStatus:'PICKED_UP', statusLabel:'已领取', availableActions:[],
+    pickedUpAt:'2026-12-18T10:15:00'});
+  raw.timeline.push({action:'CONFIRM_PICKUP', operatorName:'教务老师'});
+  await page.loadDetail();
+  const receipt = page.data.detail.processNodes.at(-1);
+  assert.equal(receipt.title, '已领取');
+  assert.equal(receipt.done, true);
+  assert.equal(receipt.operatorName, '教务老师');
+  assert.match(receipt.timeText, /10:15/);
+  assert.equal(page.data.detail.canEvaluate, false);
   raw = {status:'PROCESSING',workOrder:{status:'PENDING_CONFIRMATION',orderId:8},availableActions:['REJECT_COMPLETION','URGE']};
   await page.loadDetail();
   assert.equal(page.data.detail.canConfirmWorkOrder,false);

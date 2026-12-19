@@ -160,7 +160,8 @@ public class AdminServiceRequestService {
                 availableActions(entity), RequestBusinessView.flowType(entity), entity.getItemCode(),
                 RequestBusinessView.status(entity, order == null ? null : order.getStatus()),
                 RequestBusinessView.label(entity, order == null ? null : order.getStatus()), entity.getApprovalComment(),
-                entity.getPickupLocation(), entity.getPickupTime());
+                entity.getPickupLocation(), entity.getPickupTime(), entity.getPickupRequirements(),
+                entity.getPickedUpAt(), entity.getVersion());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -211,17 +212,23 @@ public class AdminServiceRequestService {
         var to = RequestTransitions.target(RequestTransitions.Action.PICKUP_READY, from);
         String location = request.pickupLocation().strip();
         String time = request.pickupTime().strip();
-        if (location.equals(entity.getPickupLocation()) && time.equals(entity.getPickupTime())) return;
+        // 旧客户端省略证件字段时保留原值，显式传空字符串可清除。
+        String previous = java.util.Objects.toString(entity.getPickupRequirements(), "");
+        String requirements = request.pickupRequirements() == null ? previous : request.pickupRequirements().strip();
+        if (location.equals(entity.getPickupLocation()) && time.equals(entity.getPickupTime())
+                && requirements.equals(previous)) return;
 
         ServiceRequestEntity update = new ServiceRequestEntity();
         update.setId(entity.getId());
         update.setVersion(entity.getVersion());
         update.setPickupLocation(location);
         update.setPickupTime(time);
+        update.setPickupRequirements(requirements);
         if (requestMapper.updateById(update) == 0) {
             throw new BusinessException(ErrorCode.REQUEST_STATE_INVALID, "申请已变更，请刷新后重试");
         }
-        String message = "领取地点：" + location + "。领取时间：" + time;
+        String message = "领取地点：" + location + "。领取时间：" + time
+                + (requirements.isEmpty() ? "" : "。所需证件：" + requirements);
         requestLogRecorder.record(requestId, null, RequestTransitions.Action.PICKUP_READY, from, to,
                 operator.userId(), operator.displayName(), message);
         notificationService.send(new com.studenthub.modules.notification.service.dto.NotificationSendCommand(
@@ -229,23 +236,47 @@ public class AdminServiceRequestService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public void confirmPickup(AuthenticatedUser operator, Long requestId, Integer version) {
+        ServiceRequestEntity entity = requireCampusRequest(requestId);
+        ensureScope(entity);
+        String status = RequestBusinessView.status(entity, null);
+        if ("PICKED_UP".equals(status)) return;
+        if (!"READY_FOR_PICKUP".equals(status)) {
+            throw new BusinessException(ErrorCode.REQUEST_STATE_INVALID, "仅待领取的在读证明可确认领取");
+        }
+        if (!entity.getVersion().equals(version)) {
+            throw new BusinessException(ErrorCode.REQUEST_STATE_INVALID, "领取信息已变更，请刷新详情后重新核验");
+        }
+        finishManual(operator, entity, RequestTransitions.Action.CONFIRM_PICKUP, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public void complete(AuthenticatedUser operator, Long requestId, String comment) {
         ServiceRequestEntity entity = requireCampusRequest(requestId);
         ensureScope(entity);
         requireManual(entity);
+        finishManual(operator, entity, RequestTransitions.Action.COMPLETE, comment);
+    }
+
+    private void finishManual(AuthenticatedUser operator, ServiceRequestEntity entity,
+                              RequestTransitions.Action action, String comment) {
+        boolean pickedUp = action == RequestTransitions.Action.CONFIRM_PICKUP;
         RequestTransitions.Status from = RequestTransitions.parse(entity.getStatus());
-        RequestTransitions.Status to = RequestTransitions.target(RequestTransitions.Action.COMPLETE, from);
+        RequestTransitions.Status to = RequestTransitions.target(action, from);
         ServiceRequestEntity update = new ServiceRequestEntity();
         update.setId(entity.getId());
         update.setStatus(to.name());
         update.setCompletedAt(java.time.LocalDateTime.now());
+        if (pickedUp) update.setPickedUpAt(update.getCompletedAt());
         update.setVersion(entity.getVersion());
         if (requestMapper.updateById(update) == 0) throw new BusinessException(ErrorCode.REQUEST_STATE_INVALID, "状态已变更，请刷新");
-        requestLogRecorder.record(entity.getId(), null, RequestTransitions.Action.COMPLETE, from, to,
+        requestLogRecorder.record(entity.getId(), null, action, from, to,
                 operator.userId(), operator.displayName(), comment);
+        String message = pickedUp ? "在读证明（" + entity.getRequestNo() + "）已核验领取。"
+                : "申请「" + entity.getTitle() + "」已由受理人员完成。" + (comment == null ? "" : comment);
         notificationService.send(new com.studenthub.modules.notification.service.dto.NotificationSendCommand(
-                entity.getRequesterId(), "REQUEST", "申请已完成", "申请「" + entity.getTitle() + "」已由受理人员完成。" +
-                (comment == null ? "" : comment), "SERVICE_REQUEST", entity.getId()));
+                entity.getRequesterId(), "REQUEST", pickedUp ? "在读证明已领取" : "申请已完成",
+                message, "SERVICE_REQUEST", entity.getId()));
     }
 
     private void requireManual(ServiceRequestEntity entity) {
@@ -376,8 +407,12 @@ public class AdminServiceRequestService {
                 != com.studenthub.modules.servicecatalog.enums.ServiceFlowType.MANUAL) return List.of();
         return switch (entity.getStatus()) {
             case "SUBMITTED" -> List.of("APPROVE", "REJECT");
-            case "PROCESSING" -> RequestBusinessView.enrollmentCertificate(entity)
-                    ? List.of("PICKUP_READY", "COMPLETE", "REJECT") : List.of("COMPLETE", "REJECT");
+            case "PROCESSING" -> {
+                if (!RequestBusinessView.enrollmentCertificate(entity)) yield List.of("COMPLETE", "REJECT");
+                yield "READY_FOR_PICKUP".equals(RequestBusinessView.status(entity, null))
+                        ? List.of("CONFIRM_PICKUP", "PICKUP_READY", "COMPLETE", "REJECT")
+                        : List.of("PICKUP_READY", "COMPLETE", "REJECT");
+            }
             default -> List.of();
         };
     }
