@@ -48,7 +48,9 @@ class _PendingChatImage {
 
 class _ChatDetailPageState extends State<ChatDetailPage> {
   final TextEditingController _textController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
+  final ScrollController _scrollController = ScrollController(
+    keepScrollOffset: false,
+  );
   final ImagePicker _picker = ImagePicker();
   final List<_PendingChatImage> _pendingImages = [];
 
@@ -227,7 +229,6 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
           )
           .toList();
     });
-    _scrollToBottom();
   }
 
   Future<void> _loadPeerBadge() async {
@@ -415,20 +416,16 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   }
 
   void _scrollToBottom() {
-    Future.delayed(const Duration(milliseconds: 120), () {
-      if (!mounted) return;
-      if (_scrollController.hasClients) {
-        if (MediaQuery.disableAnimationsOf(context)) {
-          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-          return;
-        }
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+    if (!_scrollController.hasClients || _scrollController.offset <= 0) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(0);
+      return;
+    }
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
   }
 
   void _toast(String message) {
@@ -671,12 +668,14 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
         ),
       );
     }
+    // 最新消息位于偏移量 0，首帧和键盘改变可视高度时都无需猜测总高度。
     return ListView.builder(
+      reverse: true,
       controller: _scrollController,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
       itemCount: _messages.length + 1,
       itemBuilder: (context, index) {
-        if (index == 0) {
+        if (index == _messages.length) {
           return Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Center(
@@ -691,7 +690,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
             ),
           );
         }
-        return _buildMessageItem(_messages[index - 1]);
+        return _buildMessageItem(_messages[_messages.length - 1 - index]);
       },
     );
   }

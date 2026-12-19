@@ -14,10 +14,17 @@ import java.util.Map;
 public interface CommunityDirectMessageMapper extends BaseMapper<CommunityDirectMessageEntity> {
     record UnreadByPeer(Long senderId, Long cnt) {}
 
-    @Select("SELECT * FROM community_direct_message WHERE campus_id = #{campusId} AND deleted = 0 "
-            + "AND ((sender_id = #{userId} AND receiver_id = #{withUserId}) "
-            + "OR (sender_id = #{withUserId} AND receiver_id = #{userId})) "
-            + "ORDER BY created_at ASC LIMIT 200")
+    @Select("""
+            SELECT * FROM (
+                SELECT * FROM community_direct_message
+                WHERE campus_id = #{campusId} AND deleted = 0
+                  AND ((sender_id = #{userId} AND receiver_id = #{withUserId})
+                    OR (sender_id = #{withUserId} AND receiver_id = #{userId}))
+                ORDER BY created_at DESC, id DESC
+                LIMIT 200
+            ) recent
+            ORDER BY created_at ASC, id ASC
+            """)
     List<CommunityDirectMessageEntity> conversation(@Param("campusId") Long campusId,
                                                      @Param("userId") Long userId,
                                                      @Param("withUserId") Long withUserId);

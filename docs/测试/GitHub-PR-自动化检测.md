@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | Workflow lint | actionlint、汇总逻辑和 Dart 检查器回归 | 工作流行号及 `tools/ci/test_verify.py` |
 | Java tests and package | Java 17、H2 全套测试和打包 | `java-tests` 的 Surefire XML，外部学校服务测试默认跳过 |
-| MySQL migrations and integration | 临时 MySQL 8.4 空库迁移、社区计数并发、点赞、服务申请、勋章撤销及重发 | 首条 Flyway 或 SQL 异常及 `mysql-tests` |
+| MySQL migrations and integration | 临时 MySQL 8.4 空库迁移、社区计数并发、点赞、私信最近 200 条的筛选与排序、服务申请、勋章撤销及重发 | 首条 Flyway 或 SQL 异常及 `mysql-tests` |
 | Admin types and assets | TypeScript、资源清单、重建差异、知识库路由 | `STALE`、差异或遗漏的生成文件 |
 | Browser regression | Chromium 下载页、管理端和版本编辑，使用模拟 API | 浏览器日志及 `browser-screenshots` 中已生成的截图 |
 | WeChat mini program | JS、JSON、页面、组件、图标和份数序列化 | 缺失文件、路径大小写和表单输出 |
@@ -86,7 +86,7 @@ CI 为每个任务新建数据库。下面的本地命令需要 Docker，在临�
   export SPRING_DATASOURCE_DRIVER_CLASS_NAME=com.mysql.cj.jdbc.Driver
   ./mvnw --batch-mode --no-transfer-progress \
     -Dsurefire.runOrder=reversealphabetical \
-    -Dtest=CommunityCounterConcurrencyIntegrationTest,CommunityLikeCountIntegrationTest,ServiceRequestFlowIntegrationTest,AchievementGrantIntegrationTest,AchievementCatalogIntegrationTest test
+    -Dtest=CommunityCounterConcurrencyIntegrationTest,CommunityLikeCountIntegrationTest,DirectMessageHistoryIntegrationTest,ServiceRequestFlowIntegrationTest,AchievementGrantIntegrationTest,AchievementCatalogIntegrationTest test
 )
 ```
 
