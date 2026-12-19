@@ -10,7 +10,7 @@ from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = ROOT / 'src/main/resources/static'
-SUITES = ('web_release_smoke.py', 'test_app_release_ui.py')
+SUITES = ('web_release_smoke.py', 'test_app_release_ui.py', 'test_certificate_pickup_ui.py')
 
 
 class StaticFiles(SimpleHTTPRequestHandler):

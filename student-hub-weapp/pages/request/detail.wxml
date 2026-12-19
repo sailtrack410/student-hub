@@ -13,6 +13,7 @@
     <view class="section-title">领取通知</view>
     <view class="kv"><text class="kv-key">领取地点</text><text class="kv-value" selectable>{{detail.pickupLocation}}</text></view>
     <view class="kv"><text class="kv-key">领取时间</text><text class="kv-value" selectable>{{detail.pickupTime}}</text></view>
+    <view class="kv" wx:if="{{detail.pickupRequirements}}"><text class="kv-key">所需证件</text><text class="kv-value" selectable>{{detail.pickupRequirements}}</text></view>
   </view>
 
   <!-- 表单内容 -->

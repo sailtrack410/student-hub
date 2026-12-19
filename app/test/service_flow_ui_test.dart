@@ -309,15 +309,55 @@ void main() {
         'statusLabel': ready ? '待领取' : '已完成',
         'pickupLocation': '教务大厅 2 号窗口',
         'pickupTime': '工作日 9:00-17:00',
+        'pickupRequirements': '本人学生证',
       };
       await tester.pumpWidget(MaterialApp(home: WorkOrderDetailPage(
         key: ValueKey(ready), requestId: 'request-1', detailLoader: (_) async => data,
       )));
       await tester.pumpAndSettle();
+      expect(find.text('本人学生证'), ready ? findsOneWidget : findsNothing);
+      expect(find.text('实际领取时间'), findsNothing);
       expect(find.text('教务大厅 2 号窗口'), ready ? findsOneWidget : findsNothing);
       expect(find.text('工作日 9:00-17:00'), ready ? findsOneWidget : findsNothing);
       expect(find.text('确认完工'), findsNothing);
     }
+  });
+
+  testWidgets('已领取显示核验时间和经办人，隐藏领取要求和维修操作', (tester) async {
+    final data = {
+      ...request(flow: 'MANUAL', status: 'COMPLETED'),
+      'itemCode': 'CERT-ENROLL',
+      'businessStatus': 'PICKED_UP',
+      'statusLabel': '已领取',
+      'pickupRequirements': '学生证',
+      'pickupTime': '工作日上午',
+      'pickedUpAt': '2026-12-18T10:15:00',
+      'availableActions': <String>[],
+      'timeline': [
+        {
+          'action': 'CONFIRM_PICKUP',
+          'operatorName': '教务老师',
+          'createdAt': '2026-12-18T10:15:00',
+        },
+      ],
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkOrderDetailPage(
+          requestId: 'request-1',
+          detailLoader: (_) async => data,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已领取'), findsNWidgets(2));
+    expect(find.text('实际领取时间'), findsOneWidget);
+    expect(find.text('2026-12-18 10:15'), findsWidgets);
+    expect(find.text('核验领取'), findsOneWidget);
+    expect(find.text('教务老师'), findsOneWidget);
+    expect(find.text('学生证'), findsNothing);
+    expect(find.text('工作日上午'), findsNothing);
+    expect(find.text('确认完工'), findsNothing);
   });
 
   testWidgets('请假销假后显示学生业务终态及销假时间', (tester) async {

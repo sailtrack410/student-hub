@@ -425,6 +425,11 @@ class _WorkOrderDetailPageState extends State<WorkOrderDetailPage> {
               _infoRow('领取地点', detail.pickupLocation!),
             if (detail.pickupTime?.isNotEmpty == true)
               _infoRow('领取时间', detail.pickupTime!),
+            if (detail.pickupRequirements?.isNotEmpty == true)
+              _infoRow('所需证件', detail.pickupRequirements!),
+          ] else if (detail.businessStatus == 'PICKED_UP') ...[
+            if (detail.pickedUpAt?.isNotEmpty == true)
+              _infoRow('实际领取时间', _formatTime(detail.pickedUpAt)),
           ] else if (detail.status == 'SUBMITTED')
             const Text(
               '申请已提交，等待受理部门人工处理。',
@@ -937,6 +942,7 @@ class _WorkOrderDetailPageState extends State<WorkOrderDetailPage> {
       'APPROVE' => '审批通过',
       'ACCEPT' => '人工受理',
       'PICKUP_READY' => '已通知领取',
+      'CONFIRM_PICKUP' => '核验领取',
       'LEAVE_CANCEL' || 'CLOSE_LEAVE' => '已销假',
       'FLOW_MIGRATE' || 'ARCHIVE_NON_REPAIR' => '历史流程更正',
       'START' => '开始处理',

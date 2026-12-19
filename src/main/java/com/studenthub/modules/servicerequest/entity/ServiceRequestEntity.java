@@ -27,6 +27,8 @@ public class ServiceRequestEntity extends BaseEntity {
     private String approvalComment;
     private String pickupLocation;
     private String pickupTime;
+    private String pickupRequirements;
+    private LocalDateTime pickedUpAt;
     private Long categoryId;
     private Long requesterId;
     private String title;
