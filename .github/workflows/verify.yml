@@ -83,7 +83,7 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
-      - name: Migrate a fresh database and test counters, badges and service requests
+      - name: Test migrations, counters, direct messages, badges and service requests
         env:
           SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:${{ job.services.mysql.ports['3306'] }}/studenthub_p1?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai
           SPRING_DATASOURCE_USERNAME: studenthub_ci
@@ -92,7 +92,7 @@ jobs:
         run: >-
           ./mvnw --batch-mode --no-transfer-progress
           -Dsurefire.runOrder=reversealphabetical
-          -Dtest=CommunityCounterConcurrencyIntegrationTest,CommunityLikeCountIntegrationTest,ServiceRequestFlowIntegrationTest,AchievementGrantIntegrationTest,AchievementCatalogIntegrationTest test
+          -Dtest=CommunityCounterConcurrencyIntegrationTest,CommunityLikeCountIntegrationTest,DirectMessageHistoryIntegrationTest,ServiceRequestFlowIntegrationTest,AchievementGrantIntegrationTest,AchievementCatalogIntegrationTest test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
